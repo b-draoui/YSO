@@ -157,7 +157,7 @@ Supprime les shaders compilés que gardent NVIDIA, AMD, Intel et DirectX. Surtou
 
 Supprime les caches et les vieux journaux des outils de développement (npm, pip, NuGet, Yarn, Gradle, Maven, Rust, Go, uv, pnpm, conda, IDE JetBrains), des applications (VS Code, Discord, Teams, Spotify, Steam, Epic, toutes les applications basées sur Chromium) et des outils de création (cache média Adobe, Unity, Unreal). Les modèles d'IA téléchargés avec Hugging Face sont montrés, et supprimés seulement si vous dites oui.
 
-**Ce qui change.** Les projets, paquets installés, environnements, réglages, connexions et fichiers de jeux ne sont pas touchés. Les bibliothèques téléchargées et les caches média partent seulement s'ils n'ont pas été modifiés depuis 30 jours (90 pour Gradle et Maven). Pour VS Code, les données des projets pas ouverts depuis 60 jours partent aussi (elles reviennent si vous les rouvrez).
+**Ce qui change.** Les projets, paquets installés, environnements, réglages, connexions et fichiers de jeux ne sont pas touchés. Les bibliothèques téléchargées et les caches média partent seulement s'ils n'ont pas été modifiés depuis 30 jours (90 pour Gradle et Maven) ; une bibliothèque que Maven a construite sur ce PC est toujours gardée. Pour VS Code, les données des projets pas ouverts depuis 60 jours partent aussi (elles reviennent si vous les rouvrez).
 
 **Pour annuler.** Inutile : les applications reconstruisent leurs caches, et un projet retélécharge ce dont il a besoin (il faut internet).
 
@@ -402,13 +402,13 @@ Montre chaque disque avec son type, sa température, son usure et ses heures d'u
 
 L'état précis de chaque composant du PC, avec une note sur 100 et un niveau (A à D) : disques, batterie, processeur, mémoire, carte graphique, écran et périphériques. Chaque note vient de mesures, pas d'une estimation : ce que le composant dit de lui-même (l'usure du disque, la capacité de la batterie), les erreurs matérielles que Windows a notées en 90 jours, et des tests qui chargent le composant et vérifient chaque résultat.
 
-**Ce qui change.** Rapide (2 minutes) ne fait que lire. Complet (20 minutes) ajoute le processeur en charge pendant 10 minutes avec chaque calcul vérifié cœur par cœur, une lecture de chaque disque et des tests guidés (écran, clavier, son, micro, webcam, ports). Approfondi (50 minutes) ajoute le Blender Benchmark, comparé à la médiane du même modèle sur Blender Open Data, et un test de la mémoire vidéo (memtest_vulkan) ; il les télécharge d'abord. Aucune puce ne mesure sa propre usure, donc une note a une marge : environ 5 points pour un passeport, 2 à 3 points entre deux passeports du même PC. Chaque passeport reste sur ce PC et peut être enregistré en PDF sur votre Bureau : numéros de série complets pour un professionnel, raccourcis pour une annonce.
+**Ce qui change.** Rapide (2 minutes) ne fait que lire. Complet (20 minutes) ajoute le processeur en charge pendant 10 minutes avec chaque calcul vérifié cœur par cœur, une lecture de chaque disque et des tests guidés (écran, clavier, son, micro, webcam, ports). Approfondi (50 minutes) ajoute le Blender Benchmark, comparé à la médiane du même modèle sur Blender Open Data, et un test de la mémoire vidéo (memtest_vulkan) ; il les télécharge d'abord. Un test s'arrête tout seul quand le PC signale qu'un composant est trop chaud, ou que sa batterie est presque vide. Aucune puce ne mesure sa propre usure, donc une note a une marge : environ 5 points pour un passeport, 2 à 3 points entre deux passeports du même PC. Chaque passeport reste sur ce PC et peut être enregistré en PDF sur votre Bureau : numéros de série complets pour un professionnel, raccourcis pour une annonce.
 
 **Pour annuler.** Rien à annuler : les tests ne modifient rien. Les outils que télécharge le test approfondi (quelques centaines de Mo) sont gardés pour le prochain.
 
 **Étape par étape:**
 
-1. Branchez le portable et fermez vos autres applications.
+1. Branchez le portable, choisissez les meilleures performances dans Paramètres > Système > Alimentation et dans l'appli du fabricant du PC, et fermez vos autres applications.
 2. Choisissez Rapide, Complet ou Approfondi, et répondez aux tests guidés.
 3. Enregistrez le PDF pour un professionnel ou pour une annonce.
 4. Refaites un passeport dans quelques mois : il montre ce qui a changé depuis le premier.

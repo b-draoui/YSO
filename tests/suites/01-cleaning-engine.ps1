@@ -9,9 +9,7 @@ function Get-ScheduledTask { }
 function Test-PendingReboot { $false }
 $Auto = $false
 $script:fail = 0
-function Check([bool]$ok, [string]$what) {
-    if ($ok) { Write-Host "ok   $what" } else { Write-Host "FAIL $what" -ForegroundColor Red; $script:fail++ }
-}
+. (Join-Path $PSScriptRoot '../helpers/check.ps1')
 
 # ---------- fake PC ----------
 if (Test-Path $Sandbox) { Remove-Item $Sandbox -Recurse -Force }
@@ -49,6 +47,12 @@ New-F "$prof/.gradle/caches/modules-2/files-2.1/olddep.jar" $true 10 ((Get-Date)
 New-F "$prof/.gradle/caches/modules-2/metadata-2.106/descriptors/x.bin" $true 4 ((Get-Date).AddDays(-120))   # Gradle's own index: keep
 New-F "$prof/.gradle/caches/transforms-4/abc/t.jar" $true 10 ((Get-Date).AddDays(-40))
 New-F "$prof/.m2/repository/org/lib/1.0/lib-1.0.jar" $true 10 ((Get-Date).AddDays(-120))
+foreach ($m in @('lib/1.0', 'central'), @('mine/1.0', '')) {   # downloaded from Maven Central, and built on this PC (mvn install)
+    $rf = "$prof/.m2/repository/org/$($m[0])/_remote.repositories"
+    New-F $rf $true 10
+    Set-Content -LiteralPath "$Sandbox/$rf" -Value "#comment", "x.jar>$($m[1])="; (Get-Item -LiteralPath "$Sandbox/$rf" -Force).LastWriteTime = (Get-Date).AddDays(-120)
+}
+New-F "$prof/.m2/repository/org/mine/1.0/mine-1.0.jar" $true 10 ((Get-Date).AddDays(-120))
 New-F "$prof/.m2/repository/org/lib/2.0/lib-2.0.jar" $true 10 ((Get-Date).AddDays(-40))   # under 90 days: keep
 New-F "$prof/.m2/settings.xml" $true 1 ((Get-Date).AddDays(-400))                          # settings: keep
 New-F "$prof/.cargo/registry/cache/index.crates.io-1/serde-1.0.crate" $true 10 ((Get-Date).AddDays(-40))
@@ -140,7 +144,7 @@ $keep = @("$L/Temp/new1.tmp", "$L/Google/Chrome/User Data/Default/Cookies", "$L/
     "$L/Mozilla/Firefox/Profiles/ab12.default-release/places.sqlite", "$L/Microsoft/Windows/Explorer/iconcache_16.db", 'Precious/important.docx',
     "$R/npm/node_modules/typescript/package.json", "$prof/.nuget/packages/newtonsoft.json/13.0.1/lib.dll", "$prof/.gradle/caches/modules-2/files-2.1/dep.jar",
     "$prof/.gradle/daemon/8.5/registry.bin", "$R/Code/User/settings.json", "$R/discord/Local Storage/leveldb/000003.log",
-    "$prof/.gradle/caches/modules-2/metadata-2.106/descriptors/x.bin", "$prof/.m2/repository/org/lib/2.0/lib-2.0.jar", "$prof/.m2/settings.xml",
+    "$prof/.gradle/caches/modules-2/metadata-2.106/descriptors/x.bin", "$prof/.m2/repository/org/lib/2.0/lib-2.0.jar", "$prof/.m2/repository/org/mine/1.0/mine-1.0.jar", "$prof/.m2/settings.xml",
     "$prof/.cargo/bin/cargo.exe", "$prof/miniconda3/pkgs/numpy-1.26-py311/lib/numpy.py", "$R/JetBrains/PyCharm2024.1/options/ide.general.xml",
     "$R/Adobe/Common/Media Cache Files/recent.cfa",
     "$L/Packages/MSTeams_8wekyb3d8bbwe/LocalCache/Microsoft/MSTeams/EBWebView/Default/Cookies",

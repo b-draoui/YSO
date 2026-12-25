@@ -2,9 +2,7 @@ param([string]$ScriptPath, [string]$Sandbox)
 # New versions of YSO: what is read from GitHub's answer, when GitHub is asked, and how an update is
 # checked (SHA-256, PowerShell can read it, right version) before it replaces YSO.
 $script:fail = 0
-function Check([bool]$ok, [string]$what) {
-    if ($ok) { Write-Host "ok   $what" } else { Write-Host "FAIL $what" -ForegroundColor Red; $script:fail++ }
-}
+. (Join-Path $PSScriptRoot '../helpers/check.ps1')
 if (Test-Path $Sandbox) { Remove-Item $Sandbox -Recurse -Force }
 New-Item -ItemType Directory -Force "$Sandbox/tmp" | Out-Null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)

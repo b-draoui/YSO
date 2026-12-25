@@ -3,9 +3,7 @@ param([string]$ScriptPath, [string]$Sandbox)
 # files only shown (never deleted), measures compared, verdicts on drives, browser extensions read
 # from their own files, and a PDF report without names. The registry is a table in memory here.
 $script:fail = 0
-function Check([bool]$ok, [string]$what) {
-    if ($ok) { Write-Host "ok   $what" } else { Write-Host "FAIL $what" -ForegroundColor Red; $script:fail++ }
-}
+. (Join-Path $PSScriptRoot '../helpers/check.ps1')
 if (Test-Path $Sandbox) { Remove-Item $Sandbox -Recurse -Force }
 New-Item -ItemType Directory -Force "$Sandbox/tmp" | Out-Null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)

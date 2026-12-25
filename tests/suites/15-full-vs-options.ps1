@@ -3,9 +3,7 @@ param([string]$ScriptPath, [string]$Sandbox)
 # A fake PC with junk in every category is cleaned again and again, in different ways, with YSO's
 # real cleaning code; only Windows' own tools (Disk Cleanup, DISM, services, processes) are stand-ins.
 $script:fail = 0
-function Check([bool]$ok, [string]$what) {
-    if ($ok) { Write-Host "ok   $what" } else { Write-Host "FAIL $what" -ForegroundColor Red; $script:fail++ }
-}
+. (Join-Path $PSScriptRoot '../helpers/check.ps1')
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)
 foreach ($fn in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) { Invoke-Expression $fn.Extent.Text }
 $src = (Get-Content -LiteralPath $ScriptPath -Raw).Replace("`r`n", "`n")   # works with Windows (CRLF) and Linux (LF) line endings

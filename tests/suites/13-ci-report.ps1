@@ -2,9 +2,7 @@ param([string]$ScriptPath, [string]$Sandbox, [string]$Pwsh)
 # tests/tools/publish-selftest.ps1 turns the self-test report into annotations on the GitHub run page.
 # If it misreads the report, a broken check on real Windows would go unnoticed.
 $script:fail = 0
-function Check([bool]$ok, [string]$what) {
-    if ($ok) { Write-Host "ok   $what" } else { Write-Host "FAIL $what" -ForegroundColor Red; $script:fail++ }
-}
+. (Join-Path $PSScriptRoot '../helpers/check.ps1')
 if (Test-Path $Sandbox) { Remove-Item $Sandbox -Recurse -Force }
 $tool = Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/publish-selftest.ps1'
 $data = Join-Path $Sandbox 'YSO'

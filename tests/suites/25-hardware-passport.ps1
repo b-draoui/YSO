@@ -3,9 +3,7 @@ param([string]$ScriptPath, [string]$Sandbox)
 # and its grades, the PDF with and without full serial numbers, what changed since the first passport,
 # the Blender and memtest_vulkan results - and the maintenance items of 19, 21, 30, 33, 34 and 39.
 $script:fail = 0
-function Check([bool]$ok, [string]$what) {
-    if ($ok) { Write-Host "ok   $what" } else { Write-Host "FAIL $what" -ForegroundColor Red; $script:fail++ }
-}
+. (Join-Path $PSScriptRoot '../helpers/check.ps1')
 if (Test-Path $Sandbox) { Remove-Item $Sandbox -Recurse -Force }
 New-Item -ItemType Directory -Force "$Sandbox/tmp" | Out-Null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)

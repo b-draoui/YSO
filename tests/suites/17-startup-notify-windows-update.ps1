@@ -2,9 +2,7 @@ param([string]$ScriptPath, [string]$Sandbox)
 # Switching startup programs on and off (exactly like Task Manager), the "notify me" mode
 # of updates, and the state of Windows Update.
 $script:fail = 0
-function Check([bool]$ok, [string]$what) {
-    if ($ok) { Write-Host "ok   $what" } else { Write-Host "FAIL $what" -ForegroundColor Red; $script:fail++ }
-}
+. (Join-Path $PSScriptRoot '../helpers/check.ps1')
 if (Test-Path $Sandbox) { Remove-Item $Sandbox -Recurse -Force }
 New-Item -ItemType Directory -Force "$Sandbox/tmp", "$Sandbox/Startup" | Out-Null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)

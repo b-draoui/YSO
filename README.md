@@ -96,17 +96,23 @@ In YSO, **All tools > Report a problem** creates a zip on your Desktop with the 
 
 YSO collects nothing. The only connections it makes are listed in the [privacy policy](PRIVACY.md). Use of YSO is covered by the [terms of use](TERMS.md) and the [MIT License](LICENSE).
 
+## Made with AI
+
+The code of YSO was written entirely by AI (Claude). [b-draoui](https://github.com/b-draoui) decides what it does and tests it on real PCs. Read what a tool changes before you use it: the [guide](docs/GUIDE.md) says it for each one.
+
 ## Development
 
 - [`YSO.ps1`](YSO.ps1) is the whole program; [`install.ps1`](install.ps1) installs it; `YSO.bat` starts it from a downloaded folder without installing it.
-- `pwsh ./tests/run-all.ps1` runs the automated tests (about 950 checks, on Linux or Windows). On every push, GitHub also runs YSO on Windows Server 2022, Windows Server 2025 and Windows 11: self-test, update check, every page of the window in English and French, installation and uninstallation.
-- To publish a version: change `$script:Version` in `YSO.ps1`, add its section to [CHANGELOG.md](CHANGELOG.md), and push to `main`. When every test has passed, the release is published with its SHA-256 file, and installed copies of YSO show their Update button.
+- `pwsh ./tests/run-all.ps1` runs the automated tests (about 1,000 checks, on Linux or Windows). On every push, GitHub also runs YSO on Windows Server 2022, Windows Server 2025 and Windows 11: self-test, update check, every page of the window in English and French, installation and uninstallation.
+- To publish a version: change `$script:Version` in `YSO.ps1`, add its section to [CHANGELOG.md](CHANGELOG.md), and push to `main`. When every test has passed, the release is published with its SHA-256 file, and installed copies of YSO show their Update button. A published version never changes: when `YSO.ps1` changes without a new version, the release job stops and says so.
 
 ---
 
 ## Français
 
 Un outil gratuit et open source pour nettoyer, surveiller et entretenir Windows : un seul script PowerShell avec sa propre fenêtre. Pas de publicité, pas de compte, pas de télémétrie.
+
+**Fait avec l'IA** : le code de YSO a été entièrement écrit par une IA (Claude). b-draoui décide de ce qu'il fait et le teste sur de vrais PC. Lisez ce qu'un outil change avant de l'utiliser : [le guide](docs/GUIDE.fr.md) le dit pour chacun.
 
 **Installer** : clic droit sur Démarrer > **Terminal**, collez cette ligne puis Entrée :
 

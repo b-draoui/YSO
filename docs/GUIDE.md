@@ -157,7 +157,7 @@ Deletes the compiled shaders that NVIDIA, AMD, Intel and DirectX keep. Most usef
 
 Deletes the caches and old logs of developer tools (npm, pip, NuGet, Yarn, Gradle, Maven, Rust, Go, uv, pnpm, conda, JetBrains IDEs), of apps (VS Code, Discord, Teams, Spotify, Steam, Epic, every app built on Chromium) and of creative tools (Adobe media cache, Unity, Unreal). AI models downloaded with Hugging Face are shown, and deleted only if you say yes.
 
-**What changes.** Projects, installed packages, environments, settings, logins and game files are not touched. Downloaded libraries and media caches go only when they were not changed for 30 days (90 for Gradle and Maven). For VS Code, the saved data of projects not opened for 60 days goes too (it comes back if you open them again).
+**What changes.** Projects, installed packages, environments, settings, logins and game files are not touched. Downloaded libraries and media caches go only when they were not changed for 30 days (90 for Gradle and Maven); a library Maven built on this PC is always kept. For VS Code, the saved data of projects not opened for 60 days goes too (it comes back if you open them again).
 
 **To undo it.** Not needed: apps rebuild their caches, and a project downloads again what it needs (it needs internet).
 
@@ -402,13 +402,13 @@ Shows each drive with its type, temperature, wear and hours of use, and tests th
 
 The precise state of each part of the PC, with a score out of 100 and a grade (A to D): drives, battery, processor, memory, graphics card, screen and devices. Each score comes from measures, not from a guess: what the part reports about itself (the drive's wear, the battery's capacity), the hardware errors Windows recorded in 90 days, and tests that load the part and check every result.
 
-**What changes.** Quick (2 minutes) only reads. Complete (20 minutes) adds the processor under load for 10 minutes with every computation checked core by core, a read of each drive and guided tests (screen, keyboard, sound, microphone, webcam, ports). Deep (50 minutes) adds the Blender Benchmark, compared with the median of the same model on Blender Open Data, and a test of the video memory (memtest_vulkan); it downloads them first. No chip measures its own wear, so a score has a margin: about 5 points for one passport, 2 to 3 points between two passports of the same PC. Each passport stays on this PC and can be saved as a PDF on your Desktop: full serial numbers for a professional, shortened ones for a listing.
+**What changes.** Quick (2 minutes) only reads. Complete (20 minutes) adds the processor under load for 10 minutes with every computation checked core by core, a read of each drive and guided tests (screen, keyboard, sound, microphone, webcam, ports). Deep (50 minutes) adds the Blender Benchmark, compared with the median of the same model on Blender Open Data, and a test of the video memory (memtest_vulkan); it downloads them first. A test stops by itself when the PC says that a part is too hot, or when its battery runs low. No chip measures its own wear, so a score has a margin: about 5 points for one passport, 2 to 3 points between two passports of the same PC. Each passport stays on this PC and can be saved as a PDF on your Desktop: full serial numbers for a professional, shortened ones for a listing.
 
 **To undo it.** Nothing to undo: the tests change nothing. The tools the deep test downloads (a few hundred MB) are kept for the next one.
 
 **Step by step:**
 
-1. Plug a laptop in and close your other apps.
+1. Plug a laptop in, choose the best performance in Settings > System > Power and in your PC maker's app, and close your other apps.
 2. Choose Quick, Complete or Deep, and answer the guided tests.
 3. Save the PDF for a professional or for a listing.
 4. Run a passport again in a few months: it shows what changed since the first one.

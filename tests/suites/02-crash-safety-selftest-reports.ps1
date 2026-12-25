@@ -1,9 +1,7 @@
 param([string]$ScriptPath, [string]$Sandbox, [string]$Pwsh, [string]$Child)
 $ErrorActionPreference = 'Stop'
 $script:fail = 0
-function Check([bool]$ok, [string]$what) {
-    if ($ok) { Write-Host "ok   $what" } else { Write-Host "FAIL $what" -ForegroundColor Red; $script:fail++ }
-}
+. (Join-Path $PSScriptRoot '../helpers/check.ps1')
 if (Test-Path $Sandbox) { Remove-Item $Sandbox -Recurse -Force }
 New-Item -ItemType Directory -Force $Sandbox | Out-Null
 $log = "$Sandbox/ProgramData/YSO/errors.log"
@@ -134,7 +132,8 @@ Check (@(Get-ChildItem $env:TEMP -Filter 'YSO-report_*' -Directory -ErrorAction 
 
 Write-Host "`n===== MENU KEYS ARE ALL WIRED =====" -ForegroundColor White
 $menuFn = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Show-Menu' }, $false)[0]
-$menuKeys = @([regex]::Matches($menuFn.Extent.Text, "\(M '([0-9A-Z]+)'") | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne '' })
+$menuKeys = @(Get-GuiToolGroups | ForEach-Object { $_.Items } | ForEach-Object { $_[0] }) +   # the groups the console and the window share
+            @([regex]::Matches($menuFn.Extent.Text, "\(M '([A-Z])'") | ForEach-Object { $_.Groups[1].Value })
 # Options run through Invoke-MenuOption (the console and the window); M, L and Q are handled by the menu loop.
 $optFn = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Invoke-MenuOption' }, $false)[0].Extent.Text
 $sw = $optFn.Substring($optFn.IndexOf('switch ($Choice)'))

@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.0.4 - 2026-12-25
+Fixes only. Three PC passports on a real laptop and a safety review of the code showed what the automated tests had missed. Nothing new to learn: YSO judges your PC more fairly, and is more careful before it changes something.
+
+### PC passport (40)
+- **Wi-Fi no longer "does not work" on a French Windows.** Windows puts an invisible character before ":" in French, and PowerShell read it as two others, so YSO counted no network on a PC that was online. Wi-Fi in use now always counts as working. Network check (11) and the self-test (T) read the signal the same way and are fixed too.
+- **A processor held back from the start is said, not rewarded.** In a silent or eco mode, a laptop stayed at 61 % of its nominal speed and got 100 for cooling. Its cooling is now left unscored, and YSO says what to check. Before the test, YSO warns when the PC runs on its battery or Windows saves power.
+- **The tests stop by themselves** when Windows reports a part within 5 °C of the temperature where the PC switches off, when the graphics card is within 3 °C of its own maximum, or when the battery falls to 20 % unplugged. Many PCs report no processor temperature to Windows: there, only the processor's own protection works.
+- **Memory never tested has no score**, instead of 100.
+- **Speakers**: one wrong answer is "not clear", not a broken speaker, and you can take the test again. Each side now always gets two beeps.
+- **Stop really stops** the deep test: Blender used to be able to go on after its launcher was closed.
+- **The PDF**: an English PDF made on a French Windows has English dates and numbers, "What decides it" names what fails instead of "works ; works", and the average MHz is gone, because Windows' counter for it is wrong on many PCs. The method now says that a battery's percentage can move by several points from one month to the next.
+
+Scores can differ from 1.0.3 on the same PC, mostly because of the memory.
+
+### Safer cleaning
+- **No restore point, no risk taken.** When you ask for one and Windows cannot make it, Clean everything (F) skips the deep clean, the old drivers and the updates, and still cleans the caches. Automatic updates leave drivers for next time; by hand, YSO asks first.
+- **Maven (7)**: libraries built on your PC (`mvn install`) are always kept. They exist nowhere else, and 1.0.3 deleted those older than 90 days. If you lost some, run `mvn install` again in their project.
+- **Windows.old (9)**: when Windows does not say whether you can still go back, YSO counts as if you could and proposes No.
+- **Upgrade leftovers (9)** are kept while Windows waits for a restart.
+- **Leftovers of an app (31)**: a folder too big for the Recycle Bin is not deleted, because it could not be undone.
+- **Virtual disks (29)**: after an error, the disk of WSL or Docker is always detached, so it opens again. Folders with accents work. A VirtualBox machine is checked in full a second time just before compacting.
+- **Files you might not need (34)**: a build folder on your "never touch" list is no longer offered.
+- **One more safety net under every cleaning**: nothing inside Windows except its temporary files, logs, crash dumps and update downloads, and nothing inside your Desktop, Documents, Downloads, Pictures, Music, Videos or OneDrive.
+
+### Under the hood
+- The console menu and the window share one list of tools, and the test suites one check function.
+- A self-test check that returns nothing is now BROKEN; it used to count as OK.
+- A published version never changes any more: the release job stops when the code changed without a new version.
+- The README says that the code is written entirely by AI.
+- 985 automated checks in 30 groups, with the exact characters of the French Wi-Fi bug, and a virtual disk compacted for real on three versions of Windows.
+
 ## 1.0.3 - 2026-11-19
 The PC passport: the precise state of each part of the PC, with a score out of 100, tests that check every result, and a detailed PDF for a repair shop or a buyer. And more maintenance: how long Windows still gets security updates, the Secure Boot certificates, the signs of a scam, your browsers, and deeper cleaning.
 

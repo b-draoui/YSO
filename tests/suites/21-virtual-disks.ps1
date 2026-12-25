@@ -2,9 +2,7 @@ param([string]$ScriptPath, [string]$Sandbox)
 # Virtual disks (29): finding the disks of VirtualBox, WSL and Docker Desktop, refusing a machine
 # that is saved, running or has snapshots, and compacting only after the last warning.
 $script:fail = 0
-function Check([bool]$ok, [string]$what) {
-    if ($ok) { Write-Host "ok   $what" } else { Write-Host "FAIL $what" -ForegroundColor Red; $script:fail++ }
-}
+. (Join-Path $PSScriptRoot '../helpers/check.ps1')
 if (Test-Path $Sandbox) { Remove-Item $Sandbox -Recurse -Force }
 New-Item -ItemType Directory -Force "$Sandbox/tmp" | Out-Null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)

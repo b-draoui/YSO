@@ -1,6 +1,6 @@
 param([string]$ScriptPath, [string]$Sandbox)
 $script:fail = 0
-function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok   $what" } else { Write-Host "FAIL $what" -ForegroundColor Red; $script:fail++ } }
+. (Join-Path $PSScriptRoot '../helpers/check.ps1')
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)
 foreach ($fn in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) { Invoke-Expression $fn.Extent.Text }
 $src = (Get-Content -LiteralPath $ScriptPath -Raw).Replace("`r`n", "`n")   # works with Windows (CRLF) and Linux (LF) line endings
@@ -10,7 +10,9 @@ Invoke-Expression $stateText
 $script:FR = Get-FrenchStrings; $script:Lang = 'fr'
 # Every step is replaced by a recorder: this test checks what F asks and what it runs, in which order.
 $script:Ran = New-Object System.Collections.Generic.List[string]
-foreach ($n in 'New-YsoRestorePoint','Clear-TempFiles','Clear-SystemJunk','Clear-DevAppCaches','Clear-ShaderCaches','Clear-UpdateCache','Clear-YsoRecycleBin','Clear-Dns','Invoke-DeepClean','Optimize-Drives','Close-Apps','Clear-SiteOfflineCaches') {
+function New-YsoRestorePoint { $script:Ran.Add('New-YsoRestorePoint'); return $script:RestoreWorks }
+$script:RestoreWorks = $true
+foreach ($n in 'Clear-TempFiles','Clear-SystemJunk','Clear-DevAppCaches','Clear-ShaderCaches','Clear-UpdateCache','Clear-YsoRecycleBin','Clear-Dns','Invoke-DeepClean','Optimize-Drives','Close-Apps','Clear-SiteOfflineCaches') {
     Invoke-Expression "function $n { `$script:Ran.Add('$n') }"
 }
 function Clear-BrowserCaches { param([switch]$NoPrompt, [switch]$CloseBrowsers) $script:Ran.Add("Clear-BrowserCaches(close=$CloseBrowsers)") }
@@ -35,4 +37,13 @@ foreach ($all in $true, $false) {
         Check (@($script:Ran) -join ',' -eq 'Clear-TempFiles,Clear-BrowserCaches(close=False),Clear-SystemJunk,Clear-DevAppCaches,Clear-UpdateCache,Clear-Dns') "all NO: only the always-safe steps run ($($script:Ran -join ', '))"
     }
 }
+# System Protection is off, or Windows could not make the restore point that was asked for
+$script:RestoreWorks = $false; $script:Ran.Clear()
+$all = @{ Restore = $true; Deep = $true; OldDrivers = $true; Updates = $true; Optimize = $true }
+Invoke-MaintenancePlan $all 6>$null
+Check (@($script:Ran | Where-Object { $_ -match 'DeepClean|UpdateRun' }).Count -eq 0) 'no restore point: deep clean, drivers and updates are skipped'
+Check ($script:Ran -contains 'Clear-TempFiles' -and $script:Ran -contains 'Optimize-Drives') 'and the caches are still cleaned'
+$all.Restore = $false; $script:Ran.Clear()
+Invoke-MaintenancePlan $all 6>$null
+Check ($script:Ran -contains 'Invoke-DeepClean') 'no restore point asked for: nothing is skipped'
 Write-Host ("`nRESULT: {0}" -f $(if ($script:fail) { "$($script:fail) FAILURE(S)" } else { 'ALL CHECKS PASSED' }))

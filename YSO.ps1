@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    YSO - Your System Optimizer 1.0.3: a Windows cleaner, health check, updater and maintenance tool.
+    YSO - Your System Optimizer 1.0.4: a Windows cleaner, health check, updater and maintenance tool.
 
 .DESCRIPTION
     One PowerShell script with a window (WPF). English by default; French in Settings.
@@ -188,7 +188,7 @@ function N([string]$Text) { return $Text }   # marks text that is translated lat
 # ==================================================================
 #  Settings & state
 # ==================================================================
-$script:Version       = '1.0.3'
+$script:Version       = '1.0.4'
 $script:DataDir       = Join-Path $env:ProgramData 'YSO'
 $script:LogDir        = Join-Path $script:DataDir 'Logs'
 $script:SettingsPath  = Join-Path $script:DataDir 'settings.json'
@@ -573,13 +573,23 @@ function Test-PendingReboot {
 }
 
 function Test-ProtectedPath([string]$Path) {
-    # Safety net: never purge a drive root, Windows, Program Files, Users or a profile root.
-    $p = $Path.TrimEnd('\', '/')
+    # Safety net under every cleaning: never a drive root, Program Files, Users or a profile root; nothing
+    # inside Windows but the few folders YSO cleans; nothing inside your Desktop, Documents, Pictures...
+    $p = $Path.Replace('/', '\').TrimEnd('\')
     if ($p.Length -le 3) { return $true }
-    $blocked = @($env:SystemDrive, $env:WINDIR, "$env:WINDIR\System32", $env:ProgramFiles,
-                 ${env:ProgramFiles(x86)}, $env:ProgramData, "$env:SystemDrive\Users") + $script:Profiles
-    foreach ($b in $blocked) {
-        if ($b -and ($p -ieq $b.TrimEnd('\', '/'))) { return $true }
+    $under = { param($Folder) $Folder -and ($p + '\').StartsWith("$Folder".Replace('/', '\').TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) }
+    foreach ($b in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, "$env:SystemDrive\Users") + $script:Profiles) {
+        if ($b -and $p -ieq "$b".Replace('/', '\').TrimEnd('\')) { return $true }
+    }
+    if (& $under $env:WINDIR) {
+        foreach ($d in @('Temp', 'SystemTemp', 'Logs', 'Minidump', 'MEMORY.DMP', 'LiveKernelReports', 'SoftwareDistribution\Download',
+                'ServiceProfiles\LocalService\AppData\Local\Temp', 'ServiceProfiles\NetworkService\AppData\Local\Temp')) {
+            if (& $under "$env:WINDIR\$d") { return $false }
+        }
+        return $true
+    }
+    foreach ($u in $script:Profiles) {
+        foreach ($d in @('Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos', 'OneDrive')) { if (& $under "$u\$d") { return $true } }
     }
     return $false
 }
@@ -1387,6 +1397,18 @@ function Clear-ShaderCaches {
     Invoke-Purge -Category 'GPU shader caches' -Targets $targets
 }
 
+function Get-MavenTargets([string]$Repository, [int]$Days = 90) {
+    # Libraries Maven downloaded and nobody changed for $Days days. _remote.repositories says where each file
+    # came from ("lib.jar>central="); no name after ">" means it was built on this PC (mvn install) and exists
+    # nowhere else. Those, and the folders without that file, are kept.
+    $cutoff = (Get-Date).AddDays(-$Days)
+    return @(foreach ($f in (Get-Tree -Root $Repository -Filter '_remote.repositories').Files) {
+        if ($f.LastWriteTime -gt $cutoff) { continue }
+        try { $from = @([System.IO.File]::ReadAllLines($f.FullName) | Where-Object { $_ -match '>' }) } catch { continue }
+        if ($from.Count -gt 0 -and @($from | Where-Object { $_ -match '>=' }).Count -eq 0) { @{ Path = (Esc (ConvertFrom-LongPath $f.DirectoryName)); Days = $Days } }
+    })
+}
+
 function Get-AppCacheTargets {
     # Where apps keep their caches (used by option 7 and by the self-test coverage check).
     $targets = @()
@@ -1433,7 +1455,7 @@ function Get-AppCacheTargets {
         $targets += @{ Path = "$base\.gradle\caches\build-cache-*" }              # Gradle: build cache
         $targets += @{ Path = "$base\.gradle\caches\transforms-*"; Days = 30 }    # Gradle: transformed jars
         $targets += @{ Path = "$base\.gradle\caches\modules-2\files-2.1"; Days = 90 }   # Gradle: downloaded dependencies
-        $targets += @{ Path = "$base\.m2\repository"; Days = 90 }                  # Maven
+        $targets += @(Get-MavenTargets (Join-Path $p '.m2\repository'))           # Maven: downloaded libraries only
         $targets += @{ Path = "$base\.cargo\registry\cache"; Days = 30 }  # Rust: downloaded crates
         $targets += @{ Path = "$base\.cargo\registry\src"; Days = 30 }    # Rust: unpacked crates
         $targets += @{ Path = "$L\go-build" }                               # Go build cache
@@ -1572,7 +1594,7 @@ function Clear-DevAppCaches {
     Write-Step 'Developer & app caches - npm, pip, NuGet, Yarn, Gradle, Maven, Rust, Go, uv, pnpm, conda, JetBrains, VS Code, Discord, Teams, Spotify, Steam, Epic, Adobe, Unity, Unreal, OneDrive logs'
     Write-Info 'Only caches and old logs: projects, installed packages, settings, logins and game files are not touched.'
     Write-Info 'VS Code: also removes the saved data of projects not opened for 60 days (rebuilt if you open them again).'
-    Write-Info 'Gradle, Maven, Rust, uv, pnpm, Adobe, Unity, Unreal: only files not changed for 30 days (90 for the libraries Gradle and Maven downloaded). A project downloads again what it needs.'
+    Write-Info 'Gradle, Maven, Rust, uv, pnpm, Adobe, Unity, Unreal: only files not changed for 30 days (90 for the libraries Gradle and Maven downloaded; those Maven built on this PC are kept). A project downloads again what it needs.'
     if (-not $script:DryRun -and -not $NoPrompt) {
         $open = @(Get-Process -Name $script:AppProcs -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName } | Sort-Object -Unique)
         $closable = @($open | Where-Object { $script:SafeToCloseApps -contains $_ })
@@ -1748,6 +1770,7 @@ function Remove-UpgradeLeftovers([bool]$RollBack) {
         Write-Warn 'A Windows upgrade is running: they are kept. Run this again when it is finished.'
         return
     }
+    if (Test-PendingReboot) { Write-Warn 'Windows is waiting for a restart: they are kept, it may still need them. Restart, then run this again.'; return }
     if ($script:DryRun) { Add-Result -Category 'Upgrade leftovers' -Files -1 -Bytes $size -Skipped 0; return }
     if (-not (Confirm-Action 'Remove them now?' $true)) { Write-Info 'Kept.'; return }
     $before = Get-FreeBytes
@@ -1770,23 +1793,18 @@ function Remove-WindowsOldFolder {
     foreach ($f in (Get-Tree -Root $path).Files) { $size += $f.Length }
     Write-Kv 'Size (approx.)' (Format-Size $size)
     Write-Kv 'Created' $item.CreationTime.ToString('d')
-    $window = $null
+    # How many days Windows lets you go back. When it does not say, the longest it allows (60) counts.
+    $window = 60; $known = $false
     try {
-        $out = @(& dism.exe /Online /Get-OSUninstallWindow 2>$null)
-        if ($LASTEXITCODE -eq 0) {
-            foreach ($line in $out) { if ("$line" -match ':\s*(\d+)\s*$') { $window = [int]$Matches[1] } }
-        }
+        foreach ($line in @(& dism.exe /Online /English /Get-OSUninstallWindow 2>$null)) { if ("$line" -match '^[^:]*:\s*(\d{1,2})\s*$' -and [int]$Matches[1] -le 60) { $window = [int]$Matches[1]; $known = $true } }
     } catch { }
-    $canRollBack = $false
-    if ($null -ne $window) {
-        $until = $item.CreationTime.AddDays($window)
-        if ($until -gt (Get-Date)) {
-            $canRollBack = $true
-            Write-Warn (L 'You can still go back to your previous Windows version until {0}.' $until.ToString('d'))
-            Write-Info 'Removing Windows.old takes that option away for good.'
-        }
-    }
-    if (-not $canRollBack) { Write-Info 'Going back to the previous version is no longer possible, so this is just leftover files.' }
+    $until = $item.CreationTime.AddDays($window)
+    $canRollBack = ($until -gt (Get-Date))
+    if ($canRollBack) {
+        if ($known) { Write-Warn (L 'You can still go back to your previous Windows version until {0}.' $until.ToString('d')) }
+        else { Write-Warn 'Windows does not say whether you can still go back to your previous version: YSO counts as if you could.' }
+        Write-Info 'Removing Windows.old takes that option away for good.'
+    } else { Write-Info 'Going back to the previous version is no longer possible, so this is just leftover files.' }
     if ($script:DryRun) { Add-Result -Category 'Windows.old' -Files -1 -Bytes $size -Skipped 0; return $canRollBack }
     if (-not (Confirm-Action 'Remove Windows.old now?' (-not $canRollBack))) { Write-Info 'Kept.'; return $canRollBack }
     $before = Get-FreeBytes
@@ -1844,6 +1862,19 @@ function Set-Hibernation {
 # ==================================================================
 #  NETWORK  (11-14)
 # ==================================================================
+function ConvertFrom-NetshWifi([string[]]$Lines) {
+    # What netsh says about Wi-Fi: networks in range, and the name and signal of the one in use. In French,
+    # netsh puts a no-break space before ":" and PowerShell reads its two bytes as two other characters, so
+    # whatever stands between the words and the numbers is skipped, never expected to be a space.
+    $r = [pscustomobject]@{ Networks = 0; Name = ''; Signal = $null }
+    foreach ($l in $Lines) {
+        if ($l -match '^\s*SSID\D*\d+\D*:') { $r.Networks++ }
+        elseif ($l -match '^\s*SSID[^:\d]*:(.*)$') { if (-not $r.Name) { $r.Name = $Matches[1].Trim() } }
+        elseif ($null -eq $r.Signal -and $l -match ':\D*(\d{1,3})\D{0,3}%') { $r.Signal = [int]$Matches[1] }
+    }
+    return $r
+}
+
 function Measure-Ping([string]$Target, [int]$Count = 4) {
     $times = New-Object System.Collections.Generic.List[double]
     $lost  = 0
@@ -1905,12 +1936,10 @@ function Test-NetworkQuality {
     $isWifi = $adapter -and ("$($adapter.PhysicalMediaType)" -match '802\.11' -or "$($adapter.InterfaceDescription)" -match 'Wi-?Fi|Wireless|WLAN|802\.11')
     $signal = $null
     if ($isWifi) {
-        $w = @(netsh.exe wlan show interfaces 2>$null)
-        $ssidLine = $w | Where-Object { $_ -match '^\s*SSID\s*:' } | Select-Object -First 1
-        $sigMatch = $w | Select-String -Pattern ':\s*(\d{1,3})\s?%' | Select-Object -First 1
-        if ($ssidLine) { Write-Kv 'Wi-Fi network' (("$ssidLine" -split ':', 2)[1].Trim()) }
-        if ($sigMatch) {
-            $signal = [int]$sigMatch.Matches[0].Groups[1].Value
+        $w = ConvertFrom-NetshWifi @(netsh.exe wlan show interfaces 2>$null)
+        if ($w.Name) { Write-Kv 'Wi-Fi network' $w.Name }
+        if ($null -ne $w.Signal) {
+            $signal = $w.Signal
             $q = if ($signal -ge 80) { L 'excellent' } elseif ($signal -ge 60) { L 'good' } elseif ($signal -ge 40) { L 'fair - expect slowdowns' } else { L 'weak - move closer to the router' }
             Write-Kv 'Wi-Fi signal' ('{0}% ({1})' -f $signal, $q) $(if ($signal -ge 60) { 'Green' } elseif ($signal -ge 40) { 'Yellow' } else { 'Red' })
         } else {
@@ -3558,9 +3587,19 @@ function Get-VhdxCompactScript([string]$Path) {
 }
 
 function Invoke-VhdxCompact([string]$Path) {
+    $code = Invoke-DiskPart (Get-VhdxCompactScript $Path)
+    if ($code -ne 0) {
+        # DiskPart stops at the first error, so the disk may still be attached and WSL could not open it.
+        Start-Sleep -Seconds 15   # what Microsoft asks for between two DiskPart scripts
+        [void](Invoke-DiskPart ("select vdisk file=`"$Path`"", 'detach vdisk noerr', 'exit' -join "`r`n"))
+    }
+    return $code
+}
+
+function Invoke-DiskPart([string]$Commands) {
     $script = Join-Path ([System.IO.Path]::GetTempPath()) ('yso-compact-{0}.txt' -f [guid]::NewGuid().ToString('N'))
     try {
-        [System.IO.File]::WriteAllText($script, (Get-VhdxCompactScript $Path), [System.Text.Encoding]::ASCII)
+        [System.IO.File]::WriteAllText($script, $Commands, [System.Text.Encoding]::Unicode)
         $p = Start-Process -FilePath 'diskpart.exe' -ArgumentList @('/s', "`"$script`"") -NoNewWindow -Wait -PassThru
         return [int]$p.ExitCode
     } finally { Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue }
@@ -3712,8 +3751,8 @@ function Invoke-VDiskCompact {
     foreach ($d in $chosen) {
         Assert-NotStopped
         # checked again right before: the machine may have been started (or saved) meanwhile
-        $why = ''
-        if ($d.Kind -eq 'VirtualBox') { $m = @(Get-VBoxMachines | Where-Object { $_.VboxPath -eq $d.Machine.VboxPath }); if ($m.Count -and $m[0].Saved) { $why = N 'in saved state: start it, then shut it down from inside' } }
+        if ($d.Kind -eq 'VirtualBox') { foreach ($m in @(Get-VBoxMachines)) { if ($m.VboxPath -eq $d.Machine.VboxPath) { $d.Machine = $m } } }
+        $why = Get-VDiskProblem $d (Get-VDiskBlockers)
         if (-not $why -and (Test-FileInUse $d.Path)) { $why = N 'in use' }
         if ($why) { Write-Warn (L '{0}: not compacted - {1}.' $d.Name (L $why)); continue }
         $before = (Get-Item -LiteralPath $d.Path -Force).Length
@@ -3721,7 +3760,7 @@ function Invoke-VDiskCompact {
         $code = $(if ($d.Kind -eq 'VirtualBox') { Invoke-VdiCompact $d.Path } else { Invoke-VhdxCompact $d.Path })
         $after = (Get-Item -LiteralPath $d.Path -Force).Length
         $freed = [math]::Max(0L, $before - $after)
-        if ($code -ne 0) { Write-Warn (L '{0}: the tool stopped with code {1}. Nothing is lost: the disk is used as before.' $d.Name $code) }
+        if ($code -ne 0) { Write-Warn (L '{0}: the tool stopped with code {1}. Start the machine and check that it works before you compact its disk again.' $d.Name $code) }
         if ($freed -gt 0) {
             Write-Ok (L '{0}: {1} -> {2} ({3} freed)' $d.Name (Format-Size $before) (Format-Size $after) (Format-Size $freed))
             $total += $freed; $count++
@@ -3948,6 +3987,16 @@ function Restore-DnsSnapshot([object[]]$Saved) {
     }
     Clear-DnsClientCache -ErrorAction SilentlyContinue
     return $ok
+}
+
+function Test-FitsRecycleBin([string]$Path, [long]$Size) {
+    # Windows deletes for good, without a word, what is bigger than the Recycle Bin of its drive, or everything
+    # when the bin is switched off. When the bin's size is not known, only folders under 1 GB are sent to it.
+    try {
+        $id = [regex]::Match("$((Get-Volume -DriveLetter $Path.Substring(0, 1) -ErrorAction Stop).UniqueId)", '\{[0-9a-fA-F-]+\}').Value
+        $bin = Get-ItemProperty -LiteralPath "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\$id" -ErrorAction Stop
+        return ([int]$bin.NukeOnDelete -ne 1 -and $Size -lt [long]$bin.MaxCapacity * 1MB)
+    } catch { return ($Size -lt 1GB) }
 }
 
 function Move-ToRecycleBin([string]$Path) {
@@ -4588,6 +4637,7 @@ function Remove-AppLeftovers($App, [object[]]$Left, [string]$Status) {
         $n++
         try {
             if ($l.Kind -eq 'folder') {
+                if (-not (Test-FitsRecycleBin $l.Path $l.Size)) { throw (L 'too big for the Recycle Bin, so it could not be undone: delete it yourself in File Explorer') }
                 Move-ToRecycleBin $l.Path
                 if (Test-Path -LiteralPath $l.Path) { throw (L 'it is still there (a file may be in use)') }
                 [void]$change.Items.Add([pscustomobject]@{ Kind = 'recycled'; Path = $l.Path })
@@ -5330,6 +5380,7 @@ function Find-ProjectBuildFolders([string[]]$Roots, [int]$Depth = 7, [int]$Days 
         $names = @($files | ForEach-Object { $_.Name })
         foreach ($d in $subs) {
             if ($d.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+            if (Test-Excluded $d.FullName) { continue }
             $kind = Get-ProjectBuildKind $d.Name $names
             if ($kind) {
                 $last = @($files | ForEach-Object { $_.LastWriteTime } | Sort-Object -Descending) | Select-Object -First 1
@@ -5337,7 +5388,6 @@ function Find-ProjectBuildFolders([string[]]$Roots, [int]$Depth = 7, [int]$Days 
                 continue
             }
             if ($lvl -ge $Depth -or $d.Name -eq 'AppData' -or $d.Name.StartsWith('.') -or ($d.Attributes -band [System.IO.FileAttributes]::Hidden)) { continue }
-            if (Test-Excluded $d.FullName) { continue }
             $stack.Push(@($d.FullName, ($lvl + 1)))
         }
     }
@@ -6846,7 +6896,7 @@ function Get-PassportMachine {
     $enc = Get-CimInstance -ClassName Win32_SystemEnclosure -ErrorAction SilentlyContinue
     $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction SilentlyContinue
     $tpm = $null; $ek = ''
-    try { $t = Get-Tpm -ErrorAction Stop; $tpm = [pscustomobject]@{ Present = [bool]$t.TpmPresent; Ready = [bool]$t.TpmReady; Maker = "$($t.ManufacturerIdTxt)"; Version = "$($t.ManufacturerVersion)" } } catch { }
+    try { $t = Get-Tpm -ErrorAction Stop; $tpm = [pscustomobject]@{ Present = [bool]$t.TpmPresent; Ready = [bool]$t.TpmReady; Maker = "$($t.ManufacturerIdTxt)"; Version = "$($t.ManufacturerVersion)".Trim([char]0, ' ') } } catch { }
     try { $ek = "$((Get-TpmEndorsementKeyInfo -HashAlgorithm Sha256 -ErrorAction Stop).PublicKeyHash)" } catch { }
     $sb = $null
     try { $sb = [bool](Confirm-SecureBootUEFI -ErrorAction Stop) } catch { }
@@ -6943,15 +6993,51 @@ function Get-Median([double[]]$Values) {
 
 function Read-CpuCounters {
     # One reading of Windows' processor counters, by their WMI names (the same in every language of Windows).
+    # Not its MHz counter: it often stays at the nominal speed while the processor runs at half or twice of it.
     $c = Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ProcessorInformation -Filter "Name='_Total'" -ErrorAction Stop
-    return [pscustomobject]@{ Perf = [double]$c.PercentProcessorPerformance; Limit = [double]$c.PercentPerformanceLimit; MaxFreq = [double]$c.PercentofMaximumFrequency
-        MHz = [double]$c.ProcessorFrequency; Flags = [long]$c.PerformanceLimitFlags }
+    return [pscustomobject]@{ Perf = [double]$c.PercentProcessorPerformance; Limit = [double]$c.PercentPerformanceLimit }
 }
 
-function Get-CpuTestSummary([double[]]$Perf, [double[]]$Limit, [double[]]$MHz) {
+function Get-PowerBrakes([string]$Mode, [string]$Plan, $OnCharger) {
+    # What makes a healthy processor slow before the test even starts: the battery, or a power saving mode.
+    if ($OnCharger -eq $false) { L 'The PC runs on its battery: plug the charger in.' }
+    if ($Mode -eq '961cc777-2547-4f9d-8174-7d86181b8a7a' -or $Plan -eq 'a1841308-3541-4fab-bc81-f71556f20b4a') {
+        L 'Windows is set to save power: choose the best performance in Settings > System > Power, for the time of the test.'
+    }
+}
+
+function Confirm-PowerReady {
+    while ($true) {
+        $on = Test-OnCharger
+        $mode = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes' -ErrorAction SilentlyContinue).$(if ($on -eq $false) { 'ActiveOverlayDcPowerScheme' } else { 'ActiveOverlayAcPowerScheme' })
+        $brakes = @(Get-PowerBrakes "$mode" (Get-ActivePlanGuid) $(if (Test-IsLaptop) { $on } else { $true }))
+        if ($brakes.Count -eq 0) { return }
+        foreach ($b in $brakes) { Write-Warn $b }
+        if ((Read-Choice 'R = check again, Enter = test anyway' -Buttons @(@('R', 'Check again'), @('', 'Test anyway'))) -ne 'R') { return }
+    }
+}
+
+function Get-LoadStopReason([switch]$AtRest) {
+    # During a load: why it must stop now, or ''. Heat: within 5 °C of the temperature where Windows switches the
+    # PC off (3 °C of the graphics card's own maximum). A sensor already there -AtRest is stuck: it is ignored.
+    # Many PCs report no temperature to Windows: the processor then only has its own protection.
+    $hot = @(
+        foreach ($z in @(Get-CimInstance -Namespace 'root/wmi' -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue)) {
+            if ($z.CriticalTripPoint -gt 3300 -and $z.CurrentTemperature -ge $z.CriticalTripPoint - 50) { "$($z.InstanceName)" }
+        }
+        foreach ($g in @(Read-GpuSensors)) { if ($g.Caps -and $g.Perf -and $g.TemperatureMax -ge 700 -and $g.Temperature -ge $g.TemperatureMax - 30) { "$($g.Name)" } }
+    )
+    if ($AtRest) { $script:StuckSensors = $hot; return '' }
+    if (@($hot | Where-Object { $script:StuckSensors -notcontains $_ }).Count) { return (L 'a part is close to the temperature where the PC switches itself off') }
+    $b = @(Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue) | Select-Object -First 1
+    if ($b -and $b.EstimatedChargeRemaining -le 20 -and (Test-OnCharger) -eq $false) { return (L 'the PC runs on its battery, with {0} % left' $b.EstimatedChargeRemaining) }
+    return ''
+}
+
+function Get-CpuTestSummary([double[]]$Perf, [double[]]$Limit) {
     # How well the processor kept its speed: the last 70 % of the test against its first 15 %.
     $n = @($Perf).Count
-    if ($n -lt 4) { return [pscustomobject]@{ Sustain = $null; LimitMin = $null; PerfStart = $null; PerfEnd = $null; MHzAvg = $null } }
+    if ($n -lt 4) { return [pscustomobject]@{ Sustain = $null; LimitMin = $null; PerfStart = $null; PerfEnd = $null } }
     $head = [math]::Max(1, [int][math]::Floor($n * 0.15))
     $tail = [math]::Max(1, [int][math]::Floor($n * 0.70))
     $start = ($Perf[0..($head - 1)] | Measure-Object -Average).Average
@@ -6961,7 +7047,6 @@ function Get-CpuTestSummary([double[]]$Perf, [double[]]$Limit, [double[]]$MHz) {
     return [pscustomobject]@{
         Sustain = $sustain; PerfStart = [math]::Round($start, 1); PerfEnd = [math]::Round($end, 1)
         LimitMin = $(if ($lim.Count) { [math]::Round(($lim | Measure-Object -Minimum).Minimum, 1) } else { $null })
-        MHzAvg = $(if (@($MHz).Count) { [int](($MHz | Measure-Object -Average).Average) } else { $null })
     }
 }
 
@@ -6974,31 +7059,32 @@ function Invoke-PassportCpuTest([int]$Seconds = 600) {
     $check = New-Object YsoPassport.CpuCheck @($workers, $true)
     $perf = New-Object System.Collections.Generic.List[double]
     $limit = New-Object System.Collections.Generic.List[double]
-    $mhz = New-Object System.Collections.Generic.List[double]
     $started = Get-Date
+    $why = Get-LoadStopReason -AtRest
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
     $check.Start()
     try {
         try { [void](Read-CpuCounters) } catch { }   # the first reading of a counter is always 0
         while ($clock.Elapsed.TotalSeconds -lt $Seconds) {
             Start-Sleep -Milliseconds 1000
-            try { $r = Read-CpuCounters; $perf.Add($r.Perf); $limit.Add($r.Limit); $mhz.Add($r.MHz) } catch { }
+            try { $r = Read-CpuCounters; $perf.Add($r.Perf); $limit.Add($r.Limit) } catch { }
+            if ($perf.Count % 5 -eq 0) { $why = Get-LoadStopReason; if ($why) { break } }
             $left = [int]($Seconds - $clock.Elapsed.TotalSeconds)
             $now = $(if ($perf.Count) { $perf[$perf.Count - 1] } else { 0 })
-            Write-YsoProgress -Activity (L 'Processor under load, {0} cores' $workers) -Status (L '{0} min {1:00} s left, speed {2:N0} % of nominal' ([int][math]::Floor($left / 60)) ($left % 60) $now) -Percent (100 * $clock.Elapsed.TotalSeconds / $Seconds) -Force
+            Write-YsoProgress -Activity (L 'Processor under load, {0} threads' $workers) -Status (L '{0} min {1:00} s left, speed {2:N0} % of nominal' ([int][math]::Floor($left / 60)) ($left % 60) $now) -Percent (100 * $clock.Elapsed.TotalSeconds / $Seconds) -Force
         }
     } finally {
         $check.Stop()
-        Write-YsoProgress -Activity (L 'Processor under load, {0} cores' $workers) -Completed
+        Write-YsoProgress -Activity (L 'Processor under load, {0} threads' $workers) -Completed
     }
     $whea = @(Get-EventsSafe @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-WHEA-Logger'; StartTime = $started } | Where-Object { @(18, 19) -contains $_.Id }).Count
-    $s = Get-CpuTestSummary $perf.ToArray() $limit.ToArray() $mhz.ToArray()
+    $s = Get-CpuTestSummary $perf.ToArray() $limit.ToArray()
     $errCores = @(for ($i = 0; $i -lt $workers; $i++) { if ($check.Errors[$i] -gt 0) { $i } })
     return [pscustomobject][ordered]@{
         Seconds = [int]$clock.Elapsed.TotalSeconds; Workers = $workers; Pinned = [bool]$check.Pinned
         Iterations = [long](($check.Iterations | Measure-Object -Sum).Sum); Errors = [long](($check.Errors | Measure-Object -Sum).Sum)
         ErrorCores = $errCores; ErrorKind = $(if ($errCores.Count) { "$($check.FirstError[$errCores[0]])" } else { '' })
-        Sustain = $s.Sustain; PerfStart = $s.PerfStart; PerfEnd = $s.PerfEnd; LimitMin = $s.LimitMin; MHzAvg = $s.MHzAvg; WheaDuring = $whea
+        Sustain = $s.Sustain; PerfStart = $s.PerfStart; PerfEnd = $s.PerfEnd; LimitMin = $s.LimitMin; WheaDuring = $whea; Stopped = $why
     }
 }
 
@@ -7232,11 +7318,12 @@ function Watch-UsbArrivals([int]$Seconds = 60) {
     return $arrivals
 }
 
-function Get-WifiNetworkCount {
-    try {
-        $out = @(& netsh.exe wlan show networks 2>$null)
-        return @($out | Where-Object { $_ -match '^\s*SSID\s+\d+\s*:' }).Count
-    } catch { return $null }
+function Get-WifiResult([int]$Networks, [object[]]$Adapters, [bool]$Broken = $false) {
+    # Wi-Fi in use works, whatever the list of networks says. "Does not work" only when Windows reports a fault.
+    if ($Networks -gt 0) { return (New-GuidedResult 'ok' (L '{0} network(s) found' $Networks)) }
+    if (@($Adapters | Where-Object { "$($_.Status)" -eq 'Up' }).Count) { return (New-GuidedResult 'ok' (L 'connected')) }
+    if ($Broken) { return (New-GuidedResult 'fail' (L 'adapter reports a problem')) }
+    return (New-GuidedResult 'skip' (L 'Windows listed no network: is Wi-Fi switched on?'))
 }
 
 function Test-OnCharger {
@@ -7245,6 +7332,29 @@ function Test-OnCharger {
         return [bool]$s.PowerOnline
     } catch { }
     try { return (@(Get-CimInstance -ClassName Win32_Battery -ErrorAction Stop)[0].BatteryStatus -eq 2) } catch { return $null }
+}
+
+function Get-SoundResult([int]$Right, [int]$Tries, [hashtable]$Silent) {
+    # Every answer wrong: the two sides are swapped. Some wrong: the answers are not clear, so nothing is judged.
+    if ($Silent.Count) { return (New-GuidedResult 'fail' $(if ($Silent.ContainsKey(0)) { L 'left speaker silent' } else { L 'right speaker silent' })) }
+    if ($Right -eq $Tries) { return (New-GuidedResult 'ok') }
+    if ($Right -eq 0) { return (New-GuidedResult 'fail' (L 'left and right swapped')) }
+    return (New-GuidedResult 'skip' (L 'the answers were not clear'))
+}
+
+function Invoke-SoundTest {
+    # Two beeps on each side, in a random order.
+    $right = 0; $silent = @{}
+    $sides = @(0, 0, 1, 1 | Sort-Object { Get-Random })
+    for ($t = 0; $t -lt $sides.Count; $t++) {
+        $side = $sides[$t]
+        try { $pl = New-Object System.Media.SoundPlayer (New-Object System.IO.MemoryStream (, (New-ToneWav $side))); $pl.PlaySync(); $pl.Dispose() } catch { Write-YsoError -Context 'passport: sound test' -ErrorRecord $_ }
+        $a = Read-GuidedAnswer (L 'Beep {0} of {1}: where did you hear it?' ($t + 1) $sides.Count) @(@('1', (N 'Left')), @('2', (N 'Right')), @('0', (N 'I heard nothing')), @('A', (N 'Play it again')))
+        if ($a -eq 'A') { $t--; continue }
+        if ($a -eq '0') { $silent[$side] = $true }
+        elseif (($a -eq '1' -and $side -eq 0) -or ($a -eq '2' -and $side -eq 1)) { $right++ }
+    }
+    return (Get-SoundResult $right $sides.Count $silent)
 }
 
 function Show-GuidedTests($Passport) {
@@ -7285,18 +7395,10 @@ function Show-GuidedTests($Passport) {
     Write-Step '4. Speakers, left and right'
     Write-Info 'Four short beeps, each in one speaker, in an order YSO picks at random. Say where you heard each one.'
     if ((Read-GuidedAnswer (N 'Start the sound test?') @(@('Y', (N 'Start')), @('', (N 'Skip')))) -eq 'Y') {
-        $rnd = New-Object System.Random
-        $right = 0; $silent = @{}; $tries = 4
-        for ($t = 0; $t -lt $tries; $t++) {
-            $side = $rnd.Next(2)
-            try { $pl = New-Object System.Media.SoundPlayer (New-Object System.IO.MemoryStream (, (New-ToneWav $side))); $pl.PlaySync(); $pl.Dispose() } catch { Write-YsoError -Context 'passport: sound test' -ErrorRecord $_ }
-            $a = Read-GuidedAnswer (L 'Beep {0} of {1}: where did you hear it?' ($t + 1) $tries) @(@('1', (N 'Left')), @('2', (N 'Right')), @('0', (N 'I heard nothing')), @('A', (N 'Play it again')))
-            if ($a -eq 'A') { $t--; continue }
-            if ($a -eq '0') { $silent[$side] = $true }
-            elseif (($a -eq '1' -and $side -eq 0) -or ($a -eq '2' -and $side -eq 1)) { $right++ }
-        }
-        $g.Sound = $(if ($silent.Count) { New-GuidedResult 'fail' $(if ($silent.ContainsKey(0)) { L 'left speaker silent' } else { L 'right speaker silent' }) }
-                     elseif ($right -eq $tries) { New-GuidedResult 'ok' } else { New-GuidedResult 'fail' (L 'left and right swapped or unclear') })
+        do {
+            $g.Sound = Invoke-SoundTest
+            $again = ($g.Sound.R -ne 'ok' -and (Read-GuidedAnswer (L 'Speakers: {0}. Headphones plugged in, or a click too fast? Take the test again?' (Get-GuidedText $g.Sound)) @(@('Y', (N 'Try again')), @('', (N 'Keep this result')))) -eq 'Y')
+        } while ($again)
     } else { $g.Sound = New-GuidedResult 'skip' }
 
     Write-Step '5. Microphone'
@@ -7331,8 +7433,8 @@ function Show-GuidedTests($Passport) {
     $wifi = @($Passport.Network | Where-Object { $_.Kind -eq 'wifi' })
     if ($wifi.Count -eq 0) { $g.Wifi = New-GuidedResult 'none' }
     else {
-        $n = Get-WifiNetworkCount
-        $g.Wifi = $(if ($n -gt 0) { New-GuidedResult 'ok' (L '{0} network(s) found' $n) } elseif ($null -eq $n) { New-GuidedResult 'skip' } else { New-GuidedResult 'fail' (L 'no network found') })
+        $bad = @(Get-PnpDevice -Class Net -PresentOnly -ErrorAction SilentlyContinue | Where-Object { "$($_.Status)" -eq 'Error' -and @($wifi | ForEach-Object { $_.Name }) -contains $_.FriendlyName })
+        $g.Wifi = Get-WifiResult (ConvertFrom-NetshWifi @(netsh.exe wlan show networks 2>$null)).Networks $wifi ($bad.Count -gt 0)
     }
     $bt = @(Get-PnpDevice -Class Bluetooth -PresentOnly -ErrorAction SilentlyContinue)
     $g.Bluetooth = $(if ($bt.Count -eq 0) { New-GuidedResult 'none' } elseif (@($bt | Where-Object { "$($_.Status)" -eq 'OK' }).Count) { New-GuidedResult 'ok' (L 'adapter present and working') } else { New-GuidedResult 'fail' (L 'adapter reports a problem') })
@@ -7405,6 +7507,16 @@ function ConvertTo-ArgumentLine([string[]]$Arguments) {
     return (@($Arguments | ForEach-Object { if ("$_" -match '[\s"]') { '"' + ("$_" -replace '"', '\"') + '"' } else { "$_" } }) -join ' ')
 }
 
+function Stop-ProcessTree($Process) {
+    # The program and everything it started: Blender runs under its launcher and would go on without it.
+    try { if (-not $Process.HasExited) { & taskkill.exe /PID $Process.Id /T /F 2>&1 | Out-Null } } catch { }
+}
+
+function Assert-LoadIsSafe {
+    $why = Get-LoadStopReason
+    if ($why) { throw (L 'The test was stopped to protect the PC: {0}.' $why) }
+}
+
 function Invoke-PassportTool([string]$Exe, [string[]]$Arguments, [string]$Activity, [int]$TimeoutMinutes = 60, [scriptblock]$Tick = $null) {
     # Runs a downloaded tool hidden, with what it prints kept, the time shown, and Stop working.
     $id = [guid]::NewGuid().ToString('N').Substring(0, 8)
@@ -7413,15 +7525,14 @@ function Invoke-PassportTool([string]$Exe, [string[]]$Arguments, [string]$Activi
         -RedirectStandardOutput $outFile -RedirectStandardError $errFile
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
     try {
-        while (-not $p.WaitForExit(2000)) {
-            if ($clock.Elapsed.TotalMinutes -gt $TimeoutMinutes) { try { $p.Kill() } catch { }; throw (L '{0} did not finish in {1} minutes.' $Activity $TimeoutMinutes) }
+        while (-not $p.WaitForExit(5000)) {
+            Assert-LoadIsSafe
+            if ($clock.Elapsed.TotalMinutes -gt $TimeoutMinutes) { throw (L '{0} did not finish in {1} minutes.' $Activity $TimeoutMinutes) }
             if ($Tick) { & $Tick }
             Write-YsoProgress -Activity $Activity -Status (L 'working for {0} min {1:00} s' ([int][math]::Floor($clock.Elapsed.TotalMinutes)) $clock.Elapsed.Seconds) -Force
         }
-    } catch {
-        try { if (-not $p.HasExited) { $p.Kill() } } catch { }
-        throw
     } finally {
+        Stop-ProcessTree $p
         Write-YsoProgress -Activity $Activity -Completed
     }
     $out = ''; $err = ''
@@ -7628,7 +7739,8 @@ function Invoke-VramTest([string]$Exe, [int]$Seconds = 330, [scriptblock]$Tick =
     $text = ''
     try {
         while ($clock.Elapsed.TotalSeconds -lt ($Seconds + 60)) {
-            Start-Sleep -Seconds 2
+            Start-Sleep -Seconds 5
+            Assert-LoadIsSafe
             if ($Tick) { & $Tick }
             $log = @(Get-ChildItem -LiteralPath $dir -Filter '*.log' -File -ErrorAction SilentlyContinue) | Select-Object -First 1
             if ($log) { try { $text = [System.IO.File]::ReadAllText($log.FullName) } catch { } }
@@ -7639,7 +7751,7 @@ function Invoke-VramTest([string]$Exe, [int]$Seconds = 330, [scriptblock]$Tick =
             Write-YsoProgress -Activity (L 'Testing the video memory (memtest_vulkan)') -Status (L '{0} min {1:00} s left' ([int][math]::Floor($left / 60)) ($left % 60)) -Percent (100 * $clock.Elapsed.TotalSeconds / $Seconds) -Force
         }
     } finally {
-        try { if (-not $p.HasExited) { $p.Kill() } } catch { }
+        Stop-ProcessTree $p
         Write-YsoProgress -Activity (L 'Testing the video memory (memtest_vulkan)') -Completed
     }
     $r = ConvertFrom-MemtestLog $text
@@ -7838,9 +7950,14 @@ function Get-PassportScore($P) {
         $perf = New-ScoreFactor (N 'Performance against the same model') (Get-PerfPoints $ratio) 40 $(if ($null -ne $ratio) { L '{0:N0} % of the median of {1} results' (100 * $ratio) $c.Blender.Compare.Count } elseif ($c.Blender) { L 'measured, no reference for this model' } else { '' }) 'test'
         $exact = $null; $cool = $null
         if ($c.Check) {
-            $exact = New-ScoreFactor (N 'Exact computations') $(if ($c.Check.Errors -gt 0) { 0 } else { 100 }) 25 $(if ($c.Check.Errors -gt 0) { L '{0} wrong result(s) on core(s) {1}' $c.Check.Errors (($c.Check.ErrorCores) -join ', ') } else { L '{0} checks on {1} cores, none wrong' $c.Check.Iterations $c.Check.Workers }) 'test'
+            $exact = New-ScoreFactor (N 'Exact computations') $(if ($c.Check.Errors -gt 0) { 0 } else { 100 }) 25 $(if ($c.Check.Errors -gt 0) { L '{0} wrong result(s) on core(s) {1}' $c.Check.Errors (($c.Check.ErrorCores) -join ', ') } else { L '{0} checks on {1} threads, none wrong' $c.Check.Iterations $c.Check.Workers }) 'test'
             if ($c.Check.Errors -gt 0) { $cap = 'D' }
-            if ($null -ne $c.Check.Sustain) {
+            # Held back from the start (a silent or eco mode, the battery): it stays slow and cool, which says
+            # nothing about the cooling. A healthy processor runs above its nominal speed.
+            if ($c.Check.Stopped) { $notes += (L 'The processor test was stopped to protect the PC: {0}.' $c.Check.Stopped) }
+            elseif ($c.Check.PerfStart -gt 0 -and $c.Check.PerfStart -lt 90) {
+                $notes += (L 'Held back from the start, at {0:N0} % of its nominal speed: its cooling is not scored. Check the power mode of Windows and the one of your PC maker''s app (silent, eco), then run it again.' $c.Check.PerfStart)
+            } elseif ($null -ne $c.Check.Sustain) {
                 $cs = 100 * [math]::Min(1.0, $c.Check.Sustain / 0.95)
                 if ($null -ne $c.Check.LimitMin -and $c.Check.LimitMin -lt 90) { $cs = [math]::Min($cs, $c.Check.LimitMin) }
                 $cool = New-ScoreFactor (N 'Cooling') $cs 20 (L 'kept {0:N0} % of its speed after {1} min, limit down to {2} %' (100 * $c.Check.Sustain) ([int]($c.Check.Seconds / 60)) $c.Check.LimitMin) 'test'
@@ -7867,13 +7984,13 @@ function Get-PassportScore($P) {
         $m = $P.Memory
         $cap = ''; $notes = @()
         $t = $m.LastTest
-        $s = $(if ($t) { if ($t.Pass) { 100 } else { 0 } } else { 100 })
+        $s = $(if ($t) { if ($t.Pass) { 100 } else { 0 } } else { $null })   # never tested: no score, unless Windows logged errors
         if ($t -and -not $t.Pass) { $cap = 'D' }
-        if ($m.Whea47 -gt 0) { $s = [math]::Min($s, 60); $notes += (L '{0} corrected memory error(s)' $m.Whea47) }
+        if ($m.Whea47 -gt 0) { $s = $(if ($null -ne $s) { [math]::Min($s, 60) } else { 60 }); $notes += (L '{0} corrected memory error(s)' $m.Whea47) }
         if ($m.Slow) { $notes += (L 'runs below its rated speed: turn on XMP or EXPO in the BIOS') }
         if ($m.Single) { $notes += (L 'one module only: a second one would double the bandwidth, if the PC has a free slot') }
-        $f = New-ScoreFactor (N 'Memory test') $s 100 $(if ($t) { L 'Windows Memory Diagnostic on {0}: {1}' $t.When $(if ($t.Pass) { L 'no errors' } else { L 'errors found' }) } else { L 'never tested: the score comes from the error logs only' }) 'test'
-        $comp.Add((New-ScoreComponent 'memory' (N 'Memory (RAM)') 15 $s (Get-WorseGrade (Get-GradeFromScore $s) $cap) @($f) $notes (-not $t)))
+        $f = New-ScoreFactor (N 'Memory test') $s 100 $(if ($t) { L 'Windows Memory Diagnostic on {0}: {1}' $t.When $(if ($t.Pass) { L 'no errors' } else { L 'errors found' }) } else { L 'never tested' }) 'test'
+        $comp.Add((New-ScoreComponent 'memory' (N 'Memory (RAM)') 15 $s $(if ($null -ne $s) { Get-WorseGrade (Get-GradeFromScore $s) $cap }) @($f) $notes (-not $t)))
     }
 
     # Graphics card: the main one (the most video memory).
@@ -8017,9 +8134,14 @@ function Format-PassportHours($Hours) {
 function New-PassportHtml($P, $Score, [switch]$Mask, [string]$Language = '') {
     # The detailed report: cover, summary, one part per component with every value, the tests,
     # the logs of 90 days, the guided tests, the method and its limits.
-    $keep = $script:Lang
-    if ($Language) { $script:Lang = $Language }
+    $keep = $script:Lang; $thread = [System.Threading.Thread]::CurrentThread; $culture = $thread.CurrentCulture
     try {
+        if ($Language) {
+            # the dates, the numbers and the sentences of the score too, not only the titles
+            $script:Lang = $Language
+            $thread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo($(if ($Language -eq 'fr') { 'fr-FR' } else { 'en-US' }))
+            $Score = Get-PassportScore $P
+        }
         $h = { param($t) ConvertTo-HtmlText "$t" }
         $ser = { param($t) if ($Mask) { Hide-Serial $t } else { "$t" } }
         $sb = New-Object System.Text.StringBuilder
@@ -8057,9 +8179,8 @@ function New-PassportHtml($P, $Score, [switch]$Mask, [string]$Language = '') {
         # Summary
         [void]$sb.AppendLine(('<h2>{0}</h2><table class="grid"><tr><th>{1}</th><th>{2}</th><th>{3}</th><th>{4}</th></tr>' -f (& $h (L 'Summary')), (& $h (L 'Part')), (& $h (L 'Score')), (& $h (L 'Grade')), (& $h (L 'What decides it'))))
         foreach ($c in $Score.Components) {
-            $why = @($c.Factors | Where-Object { $null -ne $_.Score -and $_.Note } | Select-Object -First 2 | ForEach-Object { $_.Note }) + @($c.Notes | Select-Object -First 1)
-            [void]$sb.AppendLine(('<tr><td><b>{0}</b>{1}</td><td>{2}</td><td><span class="badge" style="background:{3}">{4}</span></td><td>{5}</td></tr>' -f (& $h (L $c.Name)), $(if ($c.Partial) { ' <span class="note">(' + (& $h (L 'partial')) + ')</span>' } else { '' }),
-                $(if ($null -ne $c.Score) { "$($c.Score)/100" } else { '-' }), $gradeColor[$c.Grade], $c.Grade, (& $h (($why | Where-Object { $_ }) -join ' ; '))))
+            [void]$sb.AppendLine(('<tr><td><b>{0}</b>{1}</td><td>{2}</td><td>{3}</td><td>{4}</td></tr>' -f (& $h (L $c.Name)), $(if ($c.Partial) { ' <span class="note">(' + (& $h (L 'partial')) + ')</span>' } else { '' }),
+                $(if ($null -ne $c.Score) { "$($c.Score)/100" } else { '-' }), $(if ($c.Grade) { '<span class="badge" style="background:{0}">{1}</span>' -f $gradeColor[$c.Grade], $c.Grade } else { '-' }), (& $h (Get-ScoreReason $c))))
         }
         [void]$sb.AppendLine('</table>')
         # One part per component
@@ -8082,8 +8203,8 @@ function New-PassportHtml($P, $Score, [switch]$Mask, [string]$Language = '') {
             & $row (N 'Nominal speed') ('{0} MHz' -f $cpu.BaseMHz)
             & $row (N 'Microcode') $cpu.Microcode
             if ($cpu.Check) {
-                & $row (N 'Load test') (L '{0} s on {1} cores, {2} checks, {3} wrong' $cpu.Check.Seconds $cpu.Check.Workers $cpu.Check.Iterations $cpu.Check.Errors)
-                & $row (N 'Speed during the test') (L '{0:N0} % of nominal at the start, {1:N0} % at the end, {2} MHz on average' $cpu.Check.PerfStart $cpu.Check.PerfEnd $cpu.Check.MHzAvg)
+                & $row (N 'Load test') (L '{0} s on {1} threads, {2} checks, {3} wrong' $cpu.Check.Seconds $cpu.Check.Workers $cpu.Check.Iterations $cpu.Check.Errors)
+                & $row (N 'Speed during the test') (L '{0:N0} % of nominal at the start, {1:N0} % at the end' $cpu.Check.PerfStart $cpu.Check.PerfEnd)
                 if ($null -ne $cpu.Check.LimitMin) { & $row (N 'Lowest performance limit') ('{0} %' -f $cpu.Check.LimitMin) }
             }
             if ($cpu.Blender) { & $row (N 'Blender Benchmark') (L '{0} samples/min (Blender {1}, median of {2} runs, spread {3} %)' $cpu.Blender.Score $cpu.Blender.Version $cpu.Blender.Runs $cpu.Blender.Spread) }
@@ -8169,6 +8290,7 @@ function New-PassportHtml($P, $Score, [switch]$Mask, [string]$Language = '') {
         foreach ($t in @(
                 (N 'Each part gets a score out of 100. When the hardware gives a percentage (battery health, SSD life left), the score is that percentage; otherwise YSO calculates it with fixed rules, written next to each factor. Grades: A from 85, B from 70, C from 50, D below; the battery follows Back Market (85 % for computers), SSDs their life left (A from 90 %).'),
                 (N 'The grade of the PC is the grade of its weakest part, as refurbishers do. The score of the PC is the weighted mean of its parts: drives and battery 20 each, processor and memory 15 each, graphics card, screen and the rest 10 each.'),
+                (N 'A part that was not tested has no score. The battery''s percentage comes from its own gauge, which can move by several points from one month to the next: compare it over time.'),
                 (N 'Performance against the same model: the Blender Benchmark (the official tool of Blender Open Data) is run three times, and the median of each scene is compared with the median of the public results of the same processor or graphics card, with the same Blender version. Every point from 95 % of the median, none at 55 %.'),
                 (N 'Exact computations: each core repeats computations whose result is known in advance (SHA-256, floating point, integers). One wrong result means a faulty core: grade D. Video memory: memtest_vulkan writes patterns and reads them back for 5 minutes.'),
                 (N 'Limits: no consumer chip counts its own wear, so the processor and graphics card are judged on what wear causes: speed, heat, errors. The exact processor temperature needs a kernel driver, which YSO does not install. A test that passes does not prove that a rare fault never happens. This report was made on the PC by its owner and is not certified.'))) {
@@ -8176,7 +8298,7 @@ function New-PassportHtml($P, $Score, [switch]$Mask, [string]$Language = '') {
         }
         [void]$sb.AppendLine(('<div class="foot">{0}</div></body></html>' -f (& $h $(if ($Mask) { L 'Serial numbers are shortened in this copy. No user name or PC name is in it.' } else { L 'No user name or PC name is in this report.' }))))
         return $sb.ToString()
-    } finally { $script:Lang = $keep }
+    } finally { $script:Lang = $keep; $thread.CurrentCulture = $culture }
 }
 
 function Save-PassportFiles($P, $Score, [switch]$Mask, [string]$Language = '') {
@@ -8213,6 +8335,16 @@ function Save-PassportFiles($P, $Score, [switch]$Mask, [string]$Language = '') {
 }
 
 # --- The tool ---
+function Get-ScoreReason($Component, [int]$Factors = 2) {
+    # In one line, what decides the score of a part. For the keyboard, sound, ports...: only what fails.
+    if ($Component.Id -eq 'devices') {
+        $bad = @($Component.Factors | Where-Object { $_.Score -eq 0 } | ForEach-Object { '{0}: {1}' -f (L $_.Name), $_.Note })
+        return $(if ($bad.Count) { $bad -join ' ; ' } else { L 'everything tested works' })
+    }
+    $why = @($Component.Factors | Where-Object { $_.Note -and ($null -ne $_.Score -or $null -eq $Component.Score) } | Select-Object -First $Factors | ForEach-Object { $_.Note }) + @($Component.Notes | Select-Object -First 1)
+    return (@($why | Where-Object { $_ }) -join ' ; ')
+}
+
 function Write-PassportScore($Score) {
     $colors = @{ A = 'Green'; B = 'Green'; C = 'Yellow'; D = 'Red' }
     Write-Section 'SCORE'
@@ -8220,11 +8352,10 @@ function Write-PassportScore($Score) {
     Write-Kv 'This PC' (L '{0}/100, grade {1}' $Score.Global $Score.Grade) $colors[$Score.Grade]
     if ($Score.LimitedBy) { Write-Info (L 'Grade {0}, limited by: {1}. The grade of the PC is the grade of its weakest part.' $Score.Grade (L $Score.LimitedBy)) }
     foreach ($c in $Score.Components) {
-        $why = @($c.Factors | Where-Object { $null -ne $_.Score -and $_.Note } | Select-Object -First 1 | ForEach-Object { $_.Note }) + @($c.Notes | Select-Object -First 1)
+        if ($null -eq $c.Score) { Write-Kv $c.Name ((L 'not scored') + '  ' + (Get-ScoreReason $c 1)) 'DarkGray'; continue }
         $txt = '{0}/100  {1}' -f $c.Score, $c.Grade
         if ($c.Partial) { $txt += '  (' + (L 'partial') + ')' }
-        if (@($why | Where-Object { $_ }).Count) { $txt += '  ' + ((@($why | Where-Object { $_ })) -join ' ; ') }
-        Write-Kv $c.Name $txt $colors[$c.Grade]
+        Write-Kv $c.Name ($txt + '  ' + (Get-ScoreReason $c 1)) $colors[$c.Grade]
     }
     Write-Host ''
     if ($Score.Deep) { Write-Info 'Margin: about 5 points either way, mostly because two PCs of the same model differ by a few %, and two runs on the same PC by 2 to 5 %. Between two passports of this PC, about 2 to 3 points.' }
@@ -8267,6 +8398,7 @@ function Show-PcPassport($Sample = $null) {
     $p.Mode = $(switch ($c) { '3' { 'deep' } '2' { 'complete' } default { 'quick' } })
     if ($c -ne '1') {
         Write-Step 'Processor under load for 10 minutes, every computation checked'
+        Confirm-PowerReady
         try { $p.Cpu.Check = Invoke-PassportCpuTest 600 } catch { if (Test-StopError $_) { throw }; Write-YsoError -Context 'passport: processor test' -ErrorRecord $_; Write-Warn (L 'Processor test not done: {0}' $_.Exception.Message) }
         foreach ($d in @($p.Disks)) {
             Write-Step (L 'Reading {0} (512 samples over the whole disk, nothing is written)' $d.Name)
@@ -8274,7 +8406,7 @@ function Show-PcPassport($Sample = $null) {
         }
         $p.Guided = Show-GuidedTests $p
     }
-    if ($c -eq '3') { Invoke-PassportDeepTest $p }
+    if ($c -eq '3') { try { Invoke-PassportDeepTest $p } catch { if (Test-StopError $_) { throw }; Write-YsoError -Context 'passport: deep test' -ErrorRecord $_; Write-Warn $_.Exception.Message } }
     $score = Get-PassportScore $p
     $p | Add-Member -NotePropertyName Score -NotePropertyValue $score -Force
     $first = @(Read-PassportRecords) | Select-Object -First 1
@@ -8319,7 +8451,7 @@ function Get-HelpTopics {
         (New-HelpTopic '4' '' 'Deletes update files Windows has already installed, and the Delivery Optimization cache (updates shared with other PCs).' 'If updates are waiting for a restart, or Windows Update is busy, the cache is kept: restart, then run it again.' 'Not needed: Windows downloads again what it still needs.')
         (New-HelpTopic '5' '' 'Empties the Recycle Bin of every drive.' 'YSO always asks first, and shows how much it holds.' 'Cannot be undone: files emptied from the Recycle Bin are gone.')
         (New-HelpTopic '6' '' 'Deletes the compiled shaders that NVIDIA, AMD, Intel and DirectX keep. Most useful after a driver update, or when a game shows graphics glitches.' 'Games make them again on their next launch, so the first load may stutter briefly.' 'Not needed: they come back by themselves.')
-        (New-HelpTopic '7' '' 'Deletes the caches and old logs of developer tools (npm, pip, NuGet, Yarn, Gradle, Maven, Rust, Go, uv, pnpm, conda, JetBrains IDEs), of apps (VS Code, Discord, Teams, Spotify, Steam, Epic, every app built on Chromium) and of creative tools (Adobe media cache, Unity, Unreal). AI models downloaded with Hugging Face are shown, and deleted only if you say yes.' 'Projects, installed packages, environments, settings, logins and game files are not touched. Downloaded libraries and media caches go only when they were not changed for 30 days (90 for Gradle and Maven). For VS Code, the saved data of projects not opened for 60 days goes too (it comes back if you open them again).' 'Not needed: apps rebuild their caches, and a project downloads again what it needs (it needs internet).')
+        (New-HelpTopic '7' '' 'Deletes the caches and old logs of developer tools (npm, pip, NuGet, Yarn, Gradle, Maven, Rust, Go, uv, pnpm, conda, JetBrains IDEs), of apps (VS Code, Discord, Teams, Spotify, Steam, Epic, every app built on Chromium) and of creative tools (Adobe media cache, Unity, Unreal). AI models downloaded with Hugging Face are shown, and deleted only if you say yes.' 'Projects, installed packages, environments, settings, logins and game files are not touched. Downloaded libraries and media caches go only when they were not changed for 30 days (90 for Gradle and Maven); a library Maven built on this PC is always kept. For VS Code, the saved data of projects not opened for 60 days goes too (it comes back if you open them again).' 'Not needed: apps rebuild their caches, and a project downloads again what it needs (it needs internet).')
         (New-HelpTopic '8' '' 'Runs Windows Disk Cleanup with every safe option, then cleans the component store (old versions of Windows files kept after updates). Frees a lot, and takes 10 to 30 minutes.' 'Downloads, the Recycle Bin and Windows.old are never included. Old driver versions are removed only if you say yes. Part of the cleanup finishes at the next restart.' 'Afterwards, updates installed before it can no longer be uninstalled, and removed driver versions cannot come back.')
         (New-HelpTopic '9' '' 'Windows.old holds the previous version of Windows after a big update, so you can go back to it for 10 days. It often takes 15 to 30 GB. The folders a Windows upgrade leaves behind ($WINDOWS.~BT, $WINDOWS.~WS, $GetCurrent) go too.' 'YSO shows the size and whether going back is still possible, then asks. While you can go back, the upgrade folders are kept, because going back needs them, and they are never touched while an upgrade is running.' 'Cannot be undone: once it is removed, you can no longer go back to the previous version of Windows.')
         (New-HelpTopic '10' '' 'hiberfil.sys can take several GB. Windows uses it for Hibernate and Fast Startup. Reduced keeps Fast Startup and halves it, Off removes it, Full is the Windows default.' 'On a laptop, Hibernate saves your work when the battery runs out: keep Reduced or Full there.' 'Undo YSO changes (32) puts the previous setting back, or choose Full here.')
@@ -8352,7 +8484,7 @@ function Get-HelpTopics {
         (New-HelpTopic '37' '' 'On Windows 11, brings back the classic right-click menu (everything at once, without Show more options). It also lists the entries other programs add to the menu, so you can switch off the ones you never use: the right-click opens faster.' 'A switched-off entry is only hidden, with Windows'' own list of blocked entries: the program keeps working. Changes show after File Explorer restarts; YSO offers to restart it.' 'Click the entry again, or C again, or use Undo YSO changes (32).')
         (New-HelpTopic '38' '' 'For older or slower PCs: switches off animations, transparency, shadows and fading menus, and makes menus open faster. Windows looks a little plainer but answers faster. Text stays smooth.' 'The same as Adjust for best performance in Windows, for your account. It shows after you sign out and back in.' 'Run it again to switch it off, or use Undo YSO changes (32).')
         (New-HelpTopic '39' '' 'Looks at your browsers: the extensions of Chrome, Edge, Brave, Vivaldi, Opera and Firefox and what each one may do, the default search engine, the sites allowed to send notifications, and the policies a program set (extensions installed by force, a search engine or home page you cannot change).' 'Nothing is changed. An extension that can read every site sees what you type there, passwords included. Pop-ups near the clock that say "you have a virus" usually come from a site allowed to send notifications. An unknown search engine or policy often comes from adware.' 'Nothing to undo. Remove an extension or a notification site from the browser''s own settings; YSO says where.')
-        (New-HelpTopic '40' '' 'The precise state of each part of the PC, with a score out of 100 and a grade (A to D): drives, battery, processor, memory, graphics card, screen and devices. Each score comes from measures, not from a guess: what the part reports about itself (the drive''s wear, the battery''s capacity), the hardware errors Windows recorded in 90 days, and tests that load the part and check every result.' 'Quick (2 minutes) only reads. Complete (20 minutes) adds the processor under load for 10 minutes with every computation checked core by core, a read of each drive and guided tests (screen, keyboard, sound, microphone, webcam, ports). Deep (50 minutes) adds the Blender Benchmark, compared with the median of the same model on Blender Open Data, and a test of the video memory (memtest_vulkan); it downloads them first. No chip measures its own wear, so a score has a margin: about 5 points for one passport, 2 to 3 points between two passports of the same PC. Each passport stays on this PC and can be saved as a PDF on your Desktop: full serial numbers for a professional, shortened ones for a listing.' 'Nothing to undo: the tests change nothing. The tools the deep test downloads (a few hundred MB) are kept for the next one.' @('Plug a laptop in and close your other apps.', 'Choose Quick, Complete or Deep, and answer the guided tests.', 'Save the PDF for a professional or for a listing.', 'Run a passport again in a few months: it shows what changed since the first one.'))
+        (New-HelpTopic '40' '' 'The precise state of each part of the PC, with a score out of 100 and a grade (A to D): drives, battery, processor, memory, graphics card, screen and devices. Each score comes from measures, not from a guess: what the part reports about itself (the drive''s wear, the battery''s capacity), the hardware errors Windows recorded in 90 days, and tests that load the part and check every result.' 'Quick (2 minutes) only reads. Complete (20 minutes) adds the processor under load for 10 minutes with every computation checked core by core, a read of each drive and guided tests (screen, keyboard, sound, microphone, webcam, ports). Deep (50 minutes) adds the Blender Benchmark, compared with the median of the same model on Blender Open Data, and a test of the video memory (memtest_vulkan); it downloads them first. A test stops by itself when the PC says that a part is too hot, or when its battery runs low. No chip measures its own wear, so a score has a margin: about 5 points for one passport, 2 to 3 points between two passports of the same PC. Each passport stays on this PC and can be saved as a PDF on your Desktop: full serial numbers for a professional, shortened ones for a listing.' 'Nothing to undo: the tests change nothing. The tools the deep test downloads (a few hundred MB) are kept for the next one.' @('Plug a laptop in, choose the best performance in Settings > System > Power and in your PC maker''s app, and close your other apps.', 'Choose Quick, Complete or Deep, and answer the guided tests.', 'Save the PDF for a professional or for a listing.', 'Run a passport again in a few months: it shows what changed since the first one.'))
         (New-HelpTopic 'A' '' 'Measures how much each part of the cleaning would free. Deletes nothing.' 'Nothing is changed. Deep clean (8) usually frees more on top of it, but cannot be measured in advance.' 'Nothing to undo.')
         (New-HelpTopic 'F' '' 'Everything at once: a restore point, then temporary files, browser caches, offline copies of sites, system junk, developer and app caches, GPU caches, the Windows Update cache, DNS, deep clean, and drive optimization. The Recycle Bin and updates only if you choose them.' 'All the questions are asked at the start, then you can walk away. If Windows is waiting for a restart, restart first: some parts can only be cleaned after it.' 'The restore point (R) takes Windows and its settings back to before; your documents are not touched by it.')
         (New-HelpTopic 'R' '' 'A restore point takes Windows, its settings and your programs back to an earlier state. Your documents are not touched. Here you see yours, create one, keep only the newest, or open System Protection.' 'Deleting old restore points is asked separately, and cannot be undone.' 'To go back to a restore point: System Protection, then System Restore.')
@@ -9399,8 +9531,15 @@ function Invoke-UpdateRun {
                 }
             }
             if (@($chosen | Where-Object { $_.Kind -eq 'Driver' }).Count -gt 0 -and $Mode -ne 'Full') {
-                if ($Mode -eq 'Auto') { [void](New-YsoRestorePoint -Quiet) }
-                elseif (Confirm-Action 'Create a restore point before installing drivers? (recommended)' $true) { [void](New-YsoRestorePoint) }
+                $safe = $true
+                if ($Mode -eq 'Auto') { $safe = New-YsoRestorePoint -Quiet }
+                elseif (Confirm-Action 'Create a restore point before installing drivers? (recommended)' $true) {
+                    $safe = (New-YsoRestorePoint) -or (Confirm-Action 'There is no restore point to go back to. Install the drivers anyway?' $false)
+                }
+                if (-not $safe) {
+                    Write-Warn 'Drivers not installed: there is no restore point to go back to.'
+                    $chosen = @($chosen | Where-Object { $_.Kind -ne 'Driver' })
+                }
             }
             Write-Info 'Installing - this can take a while. Your PC will not be restarted.'
             $results = @(Install-ChosenUpdates $chosen $Mode)
@@ -9912,6 +10051,13 @@ function Get-PlanFlag([hashtable]$Plan, [string]$Key, [bool]$Default) {
     return $Default
 }
 
+function Test-WayBack {
+    # The steps that change Windows itself are skipped when the restore point you asked for could not be made.
+    if (-not $script:NoWayBack) { return $true }
+    Write-Warn 'Skipped: there is no restore point to go back to. Switch System Protection on (Restore points, R), or run it again without asking for a restore point.'
+    return $false
+}
+
 function Invoke-MaintenancePlan {
     # Runs F from a plan: Restore, Temp, Browsers, CloseBrowsers, SiteCaches, SystemJunk, CloseApps (names, or
     # $true = those open now), DevApps, Gpu, UpdateCache, RecycleBin, Dns, Deep, OldDrivers, Updates, Optimize.
@@ -9926,8 +10072,9 @@ function Invoke-MaintenancePlan {
     $doDrivers = Get-PlanFlag $Plan 'OldDrivers' $false
 
     $timer = [System.Diagnostics.Stopwatch]::StartNew()
+    $script:NoWayBack = $false   # a restore point was asked for and Windows could not make it
     $steps = @()
-    if (Get-PlanFlag $Plan 'Restore' $false)     { $steps += , @('F: restore point', (N 'Restore point'), { [void](New-YsoRestorePoint) }) }
+    if (Get-PlanFlag $Plan 'Restore' $false)     { $steps += , @('F: restore point', (N 'Restore point'), { $script:NoWayBack = -not (New-YsoRestorePoint) }) }
     if (Get-PlanFlag $Plan 'Temp' $true)         { $steps += , @('F: temporary files', (N 'Temporary files'), { Clear-TempFiles }) }
     if (Get-PlanFlag $Plan 'Browsers' $true)     { $steps += , @('F: browser caches', (N 'Browser caches'), { Clear-BrowserCaches -NoPrompt -CloseBrowsers:$closeBrowsers }) }
     if (Get-PlanFlag $Plan 'SiteCaches' $false)  { $steps += , @('F: site offline caches', (N 'Site offline caches'), { Clear-SiteOfflineCaches -Confirmed }) }
@@ -9938,14 +10085,15 @@ function Invoke-MaintenancePlan {
     if (Get-PlanFlag $Plan 'UpdateCache' $true)  { $steps += , @('F: Windows Update cache', (N 'Windows Update cache'), { Clear-UpdateCache }) }
     if (Get-PlanFlag $Plan 'RecycleBin' $false)  { $steps += , @('F: Recycle Bin', (N 'Recycle Bin'), { Clear-YsoRecycleBin -Confirmed }) }
     if (Get-PlanFlag $Plan 'Dns' $true)          { $steps += , @('F: DNS cache', (N 'DNS cache'), { Clear-Dns }) }
-    if ($doDeep) { $steps += , @('F: deep clean', (N 'Deep clean'), { Invoke-DeepClean -OldDrivers $(if ($doDrivers) { 'yes' } else { 'no' }) }) }
+    if ($doDeep) { $steps += , @('F: deep clean', (N 'Deep clean'), { if (Test-WayBack) { Invoke-DeepClean -OldDrivers $(if ($doDrivers) { 'yes' } else { 'no' }) } }) }
     elseif ($doDrivers) {
         $steps += , @('F: old driver versions', (N 'Old driver versions'), {
+            if (-not (Test-WayBack)) { return }
             $old = @(Find-OldDrivers)
             if ($old.Count -gt 0) { Remove-OldDriverPackages $old } else { Write-Ok 'No old driver versions.' }
         })
     }
-    if (Get-PlanFlag $Plan 'Updates' $false)     { $steps += , @('F: updates', (N 'Updates'), { [void](Invoke-UpdateRun -Mode 'Full') }) }
+    if (Get-PlanFlag $Plan 'Updates' $false)     { $steps += , @('F: updates', (N 'Updates'), { if (Test-WayBack) { [void](Invoke-UpdateRun -Mode 'Full') } }) }
     if (Get-PlanFlag $Plan 'Optimize' $false)    { $steps += , @('F: optimize drives', (N 'Optimize drives'), { Optimize-Drives }) }
     Invoke-Plan -Activity (L 'Full maintenance') -Steps $steps
     $timer.Stop()
@@ -10167,7 +10315,7 @@ function Test-Check {
     param([string]$Area, [string]$Name, [scriptblock]$Test)
     try {
         $res = @(& $Test) | Where-Object { $null -ne $_ -and $_.PSObject.Properties['__Check'] } | Select-Object -Last 1
-        if (-not $res) { $res = Result-Ok }
+        if (-not $res) { throw 'The check returned no result.' }
         Add-Check $Area $Name $res.__Check $res.Detail
     } catch {
         Write-YsoError -Context ('self-test: ' + $Name) -ErrorRecord $_
@@ -10466,8 +10614,8 @@ function Invoke-SelfTest {
         $wifi = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object {
             $_.Status -eq 'Up' -and ("$($_.PhysicalMediaType)" -match '802\.11' -or "$($_.InterfaceDescription)" -match 'Wi-?Fi|Wireless|WLAN|802\.11') })
         if ($wifi.Count -eq 0) { return (Result-Info (L 'no Wi-Fi connection in use')) }
-        $sig = @(netsh.exe wlan show interfaces 2>$null) | Select-String -Pattern ':\s*(\d{1,3})\s?%' | Select-Object -First 1
-        if ($sig) { Result-Ok ('{0}%' -f $sig.Matches[0].Groups[1].Value) }
+        $sig = (ConvertFrom-NetshWifi @(netsh.exe wlan show interfaces 2>$null)).Signal
+        if ($null -ne $sig) { Result-Ok "$sig%" }
         else { Result-Info (L 'unavailable (Windows may need Location turned on)') }
     }
 
@@ -11039,74 +11187,18 @@ function Show-Menu {
     }
     Write-Host ''
 
-    $left = @(
-        (M '#'  'CLEAN'),
-        (M '1'  'Temporary files'),
-        (M '2'  'Browser caches'),
-        (M '3'  'System junk (reports, dumps, old logs)'),
-        (M '4'  'Windows Update cache'),
-        (M '5'  'Recycle Bin'),
-        (M '6'  'GPU shader caches'),
-        (M '7'  'Developer & app caches'),
-        (M '8'  'Deep clean (Disk Cleanup)'),
-        (M '9'  'Old Windows version (Windows.old)'),
-        (M '10' 'Hibernation file'),
-        (M ''   ''),
-        (M '#'  'NETWORK'),
-        (M '11' 'Network check (speed, DNS, Wi-Fi)'),
-        (M '12' 'Change DNS servers'),
-        (M '13' 'Flush DNS cache'),
-        (M '14' 'Full network reset'),
-        (M ''   ''),
-        (M '#'  'OPTIMIZE'),
-        (M '15' 'Optimize drives (TRIM / defrag)'),
-        (M '16' 'Power plan'),
-        (M '17' 'Startup programs'),
-        (M '18' 'Boot time analyzer'),
-        (M '37' 'Right-click menu'),
-        (M '38' 'Performance mode (older PCs)')
-    )
-    $right = @(
-        (M '#'  'DIAGNOSE & REPAIR'),
-        (M '19' 'System health report'),
-        (M '20' 'Crashes & errors'),
-        (M '21' 'Security check & Defender scan'),
-        (M '22' 'What runs automatically? (audit)'),
-        (M '23' 'Driver problems'),
-        (M '24' 'Check drives for errors'),
-        (M '25' 'Memory test'),
-        (M '26' 'Repair Windows files (DISM + SFC)'),
-        (M '35' 'My PC over time'),
-        (M '36' 'Disk speed & temperature'),
-        (M '40' 'PC passport (health of each part)'),
-        (M ''   ''),
-        (M '#'  'SPACE & UPDATES'),
-        (M '27' 'Space finder (what fills my disk?)'),
-        (M '28' ((L 'Updates: apps & drivers') + " [$updState]")),
-        (M '29' 'Virtual disks (compact VMs, WSL, Docker)'),
-        (M '33' 'More space from Windows'),
-        (M '34' 'Files you might not need'),
-        (M ''   ''),
-        (M '#'  'APPS & PRIVACY'),
-        (M '30' 'Privacy & ads (Windows, Edge, Copilot)'),
-        (M '31' 'Uninstall apps (and their leftovers)'),
-        (M '39' 'Browsers (extensions, search)'),
-        (M '32' 'Undo YSO changes')
-    )
-    $bottom = @(
-        (M 'A' 'Analyze (deletes nothing)'),
-        (M 'F' 'Full maintenance'),
-        (M 'R' 'Restore points'),
-        (M 'S' ((L 'Weekly auto-clean') + " [$autoState]")),
-        (M 'H' 'Cleanup history'),
-        (M 'T' 'Self-test (check everything)'),
-        (M 'P' 'Report a problem'),
-        (M 'O' 'Settings / Langue'),
-        (M 'G' 'Guide: what each tool does'),
-        (M 'L' 'Logs folder'),
-        (M 'M' 'Simple menu'),
-        (M 'Q' 'Quit')
-    )
+    # The same groups as the window; the console adds the state of the updates and of the weekly cleaning.
+    $cells = @{}
+    foreach ($g in (Get-GuiToolGroups)) {
+        $cells[$g.Title] = @(foreach ($i in $g.Items) {
+            $state = switch ($i[0]) { '28' { " [$updState]" } 'S' { " [$autoState]" } default { '' } }
+            , $(if ($state) { M $i[0] ((L $i[1]) + $state) } else { $i })
+        })
+    }
+    $column = { param($Titles) foreach ($t in $Titles) { if ($t -ne $Titles[0]) { M '' '' }; M '#' $t; $cells[$t] } }
+    $left = @(& $column @('CLEAN', 'NETWORK', 'OPTIMIZE'))
+    $right = @(& $column @('DIAGNOSE & REPAIR', 'SPACE & UPDATES', 'APPS & PRIVACY'))
+    $bottom = $cells['ONE-CLICK'] + @((M 'M' 'Simple menu'), (M 'Q' 'Quit'))
     if ($wide) {
         $rows = [math]::Max($left.Count, $right.Count)
         for ($i = 0; $i -lt $rows; $i++) {
@@ -14079,7 +14171,7 @@ $p = [pscustomobject]@{ Format = 1; Yso = $script:Version; When = (Get-Date).ToS
     Machine = [pscustomobject]@{ Maker = 'LENOVO'; Model = 'ThinkPad T14'; Serial = 'SAMPLE01'; Board = 'LENOVO'; BoardSerial = 'SAMPLE'; Bios = 'N3MET18W'; BiosDate = '2025-05-01'; Os = 'Windows 11 Pro'; OsBuild = '26200'; Installed = '2024-01-01'
         Tpm = [pscustomobject]@{ Present = $true; Ready = $true; Maker = 'IFX'; Version = '7.85' }; SecureBoot = $true; EkHash = '' }
     Cpu = [pscustomobject]@{ Name = 'AMD Ryzen 7 PRO 6850U'; Cores = 8; Threads = 16; BaseMHz = 2700; Microcode = '0xA404102'; Raptor = $false; MicrocodeOk = $null
-        Check = [pscustomobject]@{ Seconds = 600; Workers = 16; Pinned = $true; Iterations = 123456; Errors = 0; ErrorCores = @(); ErrorKind = ''; Sustain = 0.93; PerfStart = 112; PerfEnd = 104; LimitMin = 92; MHzAvg = 3900; WheaDuring = 0 }
+        Check = [pscustomobject]@{ Seconds = 600; Workers = 16; Pinned = $true; Iterations = 123456; Errors = 0; ErrorCores = @(); ErrorKind = ''; Sustain = 0.93; PerfStart = 112; PerfEnd = 104; LimitMin = 92; WheaDuring = 0; Stopped = '' }
         Blender = [pscustomobject]@{ Version = '4.5.0'; Type = 'CPU'; Device = 'AMD Ryzen 7 PRO 6850U'; Scenes = @{ monster = 60 }; Runs = 3; Spread = 2.1; Score = 150; Compare = [pscustomobject]@{ Ratio = 0.97; Count = 120; Scenes = 3 } } }
     Memory = [pscustomobject]@{ Total = 16GB; Sticks = @([pscustomobject]@{ Slot = 'DIMM 0'; Size = 16GB; Maker = 'Samsung'; Part = 'M425'; Serial = 'SAMPLE'; Rated = 6400; Speed = 6400 }); Slow = $false; Single = $true
         LastTest = [pscustomobject]@{ When = '2026-11-01'; Pass = $true }; Whea47 = 0 }
@@ -15726,7 +15818,7 @@ older ==> ancienne
 {0}: {1} -> {2} ({3} freed) ==> {0} : {1} -> {2} ({3} libérés)
 {0}: already compact, nothing to give back. ==> {0} : déjà compact, rien à récupérer.
 {0}: not compacted - {1}. ==> {0} : pas compacté - {1}.
-{0}: the tool stopped with code {1}. Nothing is lost: the disk is used as before. ==> {0} : l'outil s'est arrêté avec le code {1}. Rien n'est perdu : le disque reste utilisable comme avant.
+{0}: the tool stopped with code {1}. Start the machine and check that it works before you compact its disk again. ==> {0} : l'outil s'est arrêté avec le code {1}. Démarrez la machine et vérifiez qu'elle marche avant de compacter encore son disque.
 Before compacting: ==> Avant de compacter :
 close VirtualBox first ==> fermez d'abord VirtualBox
 Compact {0} ({1}) ==> Compacter {0} ({1})
@@ -16250,7 +16342,7 @@ Freed, they stay in OneDrive and in File Explorer, with a cloud icon: a double-c
 Freeing up OneDrive files ==> Libération des fichiers OneDrive
 From (hour, 0 to 23) ==> De (heure, 0 à 23)
 Get Help ==> Obtenir de l'aide
-Gradle, Maven, Rust, uv, pnpm, Adobe, Unity, Unreal: only files not changed for 30 days (90 for the libraries Gradle and Maven downloaded). A project downloads again what it needs. ==> Gradle, Maven, Rust, uv, pnpm, Adobe, Unity, Unreal : seulement les fichiers pas modifiés depuis 30 jours (90 pour les bibliothèques téléchargées par Gradle et Maven). Un projet retélécharge ce dont il a besoin.
+Gradle, Maven, Rust, uv, pnpm, Adobe, Unity, Unreal: only files not changed for 30 days (90 for the libraries Gradle and Maven downloaded; those Maven built on this PC are kept). A project downloads again what it needs. ==> Gradle, Maven, Rust, uv, pnpm, Adobe, Unity, Unreal : seulement les fichiers pas modifiés depuis 30 jours (90 pour les bibliothèques téléchargées par Gradle et Maven ; celles que Maven a construites sur ce PC sont gardées). Un projet retélécharge ce dont il a besoin.
 hard drive ==> disque dur
 hot: check that air can flow around the PC ==> chaud : vérifiez que l'air circule autour du PC
 Hours when Windows must not restart ==> Heures où Windows ne doit pas redémarrer
@@ -16343,7 +16435,7 @@ Pre-installed apps ==> Applications préinstallées
 PRE-INSTALLED APPS ==> APPLICATIONS PRÉINSTALLÉES
 Problems of the last 30 days ==> Problèmes des 30 derniers jours
 Programs you installed long ago leave their installer behind (.exe, .msi, .iso). ==> Les programmes installés il y a longtemps laissent leur installeur derrière eux (.exe, .msi, .iso).
-Projects, installed packages, environments, settings, logins and game files are not touched. Downloaded libraries and media caches go only when they were not changed for 30 days (90 for Gradle and Maven). For VS Code, the saved data of projects not opened for 60 days goes too (it comes back if you open them again). ==> Les projets, paquets installés, environnements, réglages, connexions et fichiers de jeux ne sont pas touchés. Les bibliothèques téléchargées et les caches média partent seulement s'ils n'ont pas été modifiés depuis 30 jours (90 pour Gradle et Maven). Pour VS Code, les données des projets pas ouverts depuis 60 jours partent aussi (elles reviennent si vous les rouvrez).
+Projects, installed packages, environments, settings, logins and game files are not touched. Downloaded libraries and media caches go only when they were not changed for 30 days (90 for Gradle and Maven); a library Maven built on this PC is always kept. For VS Code, the saved data of projects not opened for 60 days goes too (it comes back if you open them again). ==> Les projets, paquets installés, environnements, réglages, connexions et fichiers de jeux ne sont pas touchés. Les bibliothèques téléchargées et les caches média partent seulement s'ils n'ont pas été modifiés depuis 30 jours (90 pour Gradle et Maven) ; une bibliothèque que Maven a construite sur ce PC est toujours gardée. Pour VS Code, les données des projets pas ouverts depuis 60 jours partent aussi (elles reviennent si vous les rouvrez).
 Read ==> Lecture
 read and change every site ==> lire et modifier tous les sites
 Reading Downloads... ==> Lecture de Téléchargements...
@@ -16472,14 +16564,14 @@ YSO shows the size and whether going back is still possible, then asks. While yo
 {0} removed from the right-click menu ==> {0} retiré du menu du clic droit
 {0}:00 and {1}:00 ==> {0} h et {1} h
 (SHA-256 of the JSON file saved with this PDF) ==> (SHA-256 du fichier JSON enregistré avec ce PDF)
-{0:N0} % of nominal at the start, {1:N0} % at the end, {2} MHz on average ==> {0:N0} % du nominal au début, {1:N0} % à la fin, {2} MHz en moyenne
+{0:N0} % of nominal at the start, {1:N0} % at the end ==> {0:N0} % du nominal au début, {1:N0} % à la fin
 {0:N0} % of the median of {1} results ==> {0:N0} % de la médiane de {1} résultats
 {0:N0} h of use ({1:N0} days) ==> {0:N0} h d'utilisation ({1:N0} jours)
 {0} (newest {1}), {2} ==> {0} (la plus récente : {1}), {2}
 {0} / 10 (Windows' own score, Reliability Monitor) ==> {0} / 10 (la note de Windows, Moniteur de fiabilité)
 {0} % of life left ==> {0} % de durée de vie restante
 {0} % of the disk reads very slowly ==> {0} % du disque se lit très lentement
-{0} checks on {1} cores, none wrong ==> {0} vérifications sur {1} cœurs, aucune fausse
+{0} checks on {1} threads, none wrong ==> {0} vérifications sur {1} threads, aucune fausse
 {0} corrected memory error(s) ==> {0} erreur(s) mémoire corrigée(s)
 {0} could not be deleted completely (a program or an editor is using it?). ==> {0} n'ont pas pu être supprimés entièrement (un programme ou un éditeur s'en sert ?).
 {0} dead pixel(s) ==> {0} pixel(s) mort(s)
@@ -16501,7 +16593,7 @@ YSO shows the size and whether going back is still possible, then asks. While yo
 {0} read, {1} error(s) ==> {0} lus, {1} erreur(s)
 {0} reallocated sector(s) ==> {0} secteur(s) réalloué(s)
 {0} s left ==> encore {0} s
-{0} s on {1} cores, {2} checks, {3} wrong ==> {0} s sur {1} cœurs, {2} vérifications, {3} fausse(s)
+{0} s on {1} threads, {2} checks, {3} wrong ==> {0} s sur {1} threads, {2} vérifications, {3} fausse(s)
 {0} samples/min (Blender {1}, {2}, median of {3} runs) ==> {0} échantillons/min (Blender {1}, {2}, médiane de {3} passages)
 {0} samples/min (Blender {1}, median of {2} runs, spread {3} %) ==> {0} échantillons/min (Blender {1}, médiane de {2} passages, écart {3} %)
 {0} sector(s) that could not be read ==> {0} secteur(s) illisible(s)
@@ -16666,7 +16758,7 @@ Keyboard test ==> Test du clavier
 Keyboard, sound, ports ==> Clavier, son, ports
 Kind ==> Type
 Left ==> Gauche
-left and right swapped or unclear ==> gauche et droite inversés ou pas clairs
+left and right swapped ==> gauche et droite inversées
 left speaker silent ==> haut-parleur gauche muet
 Left-click here ==> Clic gauche ici
 Life left ==> Durée de vie restante
@@ -16702,11 +16794,34 @@ Microsoft Defender and Edge block the extras bundled with free programs: toolbar
 Motherboard ==> Carte mère
 Network adapters ==> Cartes réseau
 Never delete files there by hand: programs could no longer be updated or uninstalled. To make it smaller, uninstall programs you no longer use (Uninstall apps, 31). ==> N'y supprimez jamais de fichiers à la main : des programmes ne pourraient plus être mis à jour ni désinstallés. Pour le réduire, désinstallez les programmes que vous n'utilisez plus (Désinstaller des applications, 31).
-never tested: the score comes from the error logs only ==> jamais testée : la note vient seulement des journaux d'erreurs
+never tested ==> jamais testée
 No Chrome, Edge, Brave, Vivaldi or Opera profile found. ==> Aucun profil Chrome, Edge, Brave, Vivaldi ou Opera trouvé.
 no errors ==> aucune erreur
 no microphone could record ==> aucun micro n'a pu enregistrer
-no network found ==> aucun réseau trouvé
+a part is close to the temperature where the PC switches itself off ==> un composant approche de la température où le PC s'éteint tout seul
+A part that was not tested has no score. The battery's percentage comes from its own gauge, which can move by several points from one month to the next: compare it over time. ==> Un composant qui n'a pas été testé n'a pas de note. Le pourcentage de la batterie vient de sa propre jauge, qui peut bouger de plusieurs points d'un mois à l'autre : comparez-le dans le temps.
+connected ==> connecté
+Drivers not installed: there is no restore point to go back to. ==> Pilotes non installés : il n'y a pas de point de restauration pour revenir en arrière.
+everything tested works ==> tout ce qui a été testé marche
+Held back from the start, at {0:N0} % of its nominal speed: its cooling is not scored. Check the power mode of Windows and the one of your PC maker's app (silent, eco), then run it again. ==> Bridé dès le départ, à {0:N0} % de sa vitesse nominale : son refroidissement n'est pas noté. Vérifiez le mode d'alimentation de Windows et celui de l'appli du fabricant du PC (silencieux, éco), puis recommencez.
+Keep this result ==> Garder ce résultat
+not scored ==> pas de note
+R = check again, Enter = test anyway ==> R = vérifier à nouveau, Entrée = tester quand même
+Skipped: there is no restore point to go back to. Switch System Protection on (Restore points, R), or run it again without asking for a restore point. ==> Étape sautée : il n'y a pas de point de restauration pour revenir en arrière. Activez la Protection du système (Points de restauration, R), ou recommencez sans demander de point de restauration.
+Speakers: {0}. Headphones plugged in, or a click too fast? Take the test again? ==> Haut-parleurs : {0}. Un casque branché, ou un clic trop rapide ? Refaire le test ?
+Test anyway ==> Tester quand même
+the answers were not clear ==> les réponses n'étaient pas claires
+the PC runs on its battery, with {0} % left ==> le PC est sur batterie, il reste {0} %
+The PC runs on its battery: plug the charger in. ==> Le PC est sur batterie : branchez le chargeur.
+The processor test was stopped to protect the PC: {0}. ==> Le test du processeur a été arrêté pour protéger le PC : {0}.
+The test was stopped to protect the PC: {0}. ==> Le test a été arrêté pour protéger le PC : {0}.
+There is no restore point to go back to. Install the drivers anyway? ==> Il n'y a pas de point de restauration pour revenir en arrière. Installer les pilotes quand même ?
+too big for the Recycle Bin, so it could not be undone: delete it yourself in File Explorer ==> trop gros pour la Corbeille, donc impossible à annuler : supprimez-le vous-même dans l'Explorateur
+Try again ==> Refaire le test
+Windows does not say whether you can still go back to your previous version: YSO counts as if you could. ==> Windows ne dit pas si vous pouvez encore revenir à la version précédente : YSO fait comme si c'était possible.
+Windows is set to save power: choose the best performance in Settings > System > Power, for the time of the test. ==> Windows est réglé pour économiser l'énergie : choisissez les meilleures performances dans Paramètres > Système > Alimentation, le temps du test.
+Windows is waiting for a restart: they are kept, it may still need them. Restart, then run this again. ==> Windows attend un redémarrage : ils sont gardés, il peut encore en avoir besoin. Redémarrez, puis recommencez.
+Windows listed no network: is Wi-Fi switched on? ==> Windows n'a listé aucun réseau : le Wi-Fi est-il activé ?
 No passport yet on this PC. ==> Aucun passeport sur ce PC pour l'instant.
 No PDF ==> Pas de PDF
 no signature ==> aucune signature
@@ -16764,7 +16879,7 @@ Performance against the same model: the Blender Benchmark (the official tool of 
 Photos, videos and documents you received and opened on this PC. Keep what you want to save before you delete: WhatsApp may no longer download old media again. ==> Photos, vidéos et documents reçus et ouverts sur ce PC. Gardez ce que vous voulez conserver avant de supprimer : WhatsApp peut ne plus retélécharger les anciens médias.
 Plain colours fill the screen. Look for a dot that never changes colour (a dead pixel), a stain, or light leaking at the edges. ==> Des couleurs unies remplissent l'écran. Cherchez un point qui ne change jamais de couleur (un pixel mort), une tache ou de la lumière qui fuit sur les bords.
 Play it again ==> Rejouer
-Plug a laptop in and close your other apps. ==> Branchez le portable et fermez vos autres applications.
+Plug a laptop in, choose the best performance in Settings > System > Power and in your PC maker's app, and close your other apps. ==> Branchez le portable, choisissez les meilleures performances dans Paramètres > Système > Alimentation et dans l'appli du fabricant du PC, et fermez vos autres applications.
 Plug a USB stick or mouse into each port, one after the other ==> Branchez une clé USB ou une souris dans chaque port, l'un après l'autre
 Plug the charger in: YSO waits 30 seconds for it. ==> Branchez le chargeur : YSO l'attend 30 secondes.
 Points ==> Points
@@ -16777,10 +16892,10 @@ PREVIOUS PASSPORTS ==> PASSEPORTS PRÉCÉDENTS
 processor ==> processeur
 Processor test not done: {0} ==> Test du processeur non fait : {0}
 Processor under load for 10 minutes, every computation checked ==> Processeur en charge pendant 10 minutes, chaque calcul vérifié
-Processor under load, {0} cores ==> Processeur en charge, {0} cœurs
+Processor under load, {0} threads ==> Processeur en charge, {0} threads
 Proxy ==> Proxy
 no proxy ==> aucun proxy
-Quick (2 minutes) only reads. Complete (20 minutes) adds the processor under load for 10 minutes with every computation checked core by core, a read of each drive and guided tests (screen, keyboard, sound, microphone, webcam, ports). Deep (50 minutes) adds the Blender Benchmark, compared with the median of the same model on Blender Open Data, and a test of the video memory (memtest_vulkan); it downloads them first. No chip measures its own wear, so a score has a margin: about 5 points for one passport, 2 to 3 points between two passports of the same PC. Each passport stays on this PC and can be saved as a PDF on your Desktop: full serial numbers for a professional, shortened ones for a listing. ==> Rapide (2 minutes) ne fait que lire. Complet (20 minutes) ajoute le processeur en charge pendant 10 minutes avec chaque calcul vérifié cœur par cœur, une lecture de chaque disque et des tests guidés (écran, clavier, son, micro, webcam, ports). Approfondi (50 minutes) ajoute le Blender Benchmark, comparé à la médiane du même modèle sur Blender Open Data, et un test de la mémoire vidéo (memtest_vulkan) ; il les télécharge d'abord. Aucune puce ne mesure sa propre usure, donc une note a une marge : environ 5 points pour un passeport, 2 à 3 points entre deux passeports du même PC. Chaque passeport reste sur ce PC et peut être enregistré en PDF sur votre Bureau : numéros de série complets pour un professionnel, raccourcis pour une annonce.
+Quick (2 minutes) only reads. Complete (20 minutes) adds the processor under load for 10 minutes with every computation checked core by core, a read of each drive and guided tests (screen, keyboard, sound, microphone, webcam, ports). Deep (50 minutes) adds the Blender Benchmark, compared with the median of the same model on Blender Open Data, and a test of the video memory (memtest_vulkan); it downloads them first. A test stops by itself when the PC says that a part is too hot, or when its battery runs low. No chip measures its own wear, so a score has a margin: about 5 points for one passport, 2 to 3 points between two passports of the same PC. Each passport stays on this PC and can be saved as a PDF on your Desktop: full serial numbers for a professional, shortened ones for a listing. ==> Rapide (2 minutes) ne fait que lire. Complet (20 minutes) ajoute le processeur en charge pendant 10 minutes avec chaque calcul vérifié cœur par cœur, une lecture de chaque disque et des tests guidés (écran, clavier, son, micro, webcam, ports). Approfondi (50 minutes) ajoute le Blender Benchmark, comparé à la médiane du même modèle sur Blender Open Data, et un test de la mémoire vidéo (memtest_vulkan) ; il les télécharge d'abord. Un test s'arrête tout seul quand le PC signale qu'un composant est trop chaud, ou que sa batterie est presque vide. Aucune puce ne mesure sa propre usure, donc une note a une marge : environ 5 points pour un passeport, 2 à 3 points entre deux passeports du même PC. Chaque passeport reste sur ce PC et peut être enregistré en PDF sur votre Bureau : numéros de série complets pour un professionnel, raccourcis pour une annonce.
 quick passport ==> passeport rapide
 Quick passport (about 2 minutes) ==> Passeport rapide (environ 2 minutes)
 Read test ==> Test de lecture

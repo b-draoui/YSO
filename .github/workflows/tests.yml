@@ -75,6 +75,12 @@ jobs:
           Set-Service -Name wuauserv -StartupType Manual -ErrorAction SilentlyContinue
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\windows\real-update-install.ps1 -Title "Real update on ${{ matrix.os }}"
 
+      - name: Compact a virtual disk (accented path, and a failure on purpose)
+        if: always()
+        shell: powershell
+        timeout-minutes: 10
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\windows\virtual-disk.ps1
+
       - name: Self-test on real Windows (reads and measures only, cleans nothing)
         if: always()
         shell: powershell
@@ -253,13 +259,11 @@ jobs:
             fi
           done
           if gh release view "$tag" > /dev/null 2>&1; then
-            # Same version: published again only when YSO.ps1 changed (fixes before the next version).
-            # Installed copies of this version then offer "the fixes for YSO $version".
+            # A published version never changes: people could not tell which file they have.
             mkdir -p published && gh release download "$tag" -p YSO.ps1.sha256 -D published --clobber
             if [ "$(cut -c1-64 published/YSO.ps1.sha256)" = "$(cut -c1-64 YSO.ps1.sha256)" ]; then echo "YSO $version is already published."; exit 0; fi
-            echo "YSO.ps1 changed since YSO $version was published: publishing the corrected build."
-            gh release delete "$tag" --yes --cleanup-tag
-            sleep 5
+            echo "::error title=Release::YSO.ps1 changed, but YSO $version is already published. Raise \$script:Version in YSO.ps1 and add its section to CHANGELOG.md."
+            exit 1
           fi
           # the notes: the section of CHANGELOG.md for this version
           awk -v v="$version" '/^## /{p=($2==v); next} p' CHANGELOG.md > notes.md
