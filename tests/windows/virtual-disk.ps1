@@ -7,6 +7,14 @@ $fail = @()
 $dir = Join-Path $env:SystemDrive ('yso-' + [char]0xE9 + 't' + [char]0xE9)
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
 $disk = Join-Path $dir 'test.vhdx'
+foreach ($e in 'oem', 'ansi', 'utf8', 'utf8bom') {
+    $enc = switch ($e) { 'oem' { [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage) } 'ansi' { [Text.Encoding]::Default } 'utf8' { New-Object Text.UTF8Encoding $false } 'utf8bom' { New-Object Text.UTF8Encoding $true } }
+    $f = Join-Path $env:TEMP "$e.txt"; $v = Join-Path $dir "$e.vhdx"
+    [IO.File]::WriteAllText($f, "create vdisk file=`"$v`" maximum=64 type=expandable`r`nexit", $enc)
+    & diskpart.exe /s $f | Out-Null
+    "::notice title=PROBE $e::code $LASTEXITCODE exists $(Test-Path -LiteralPath $v) files: $((Get-ChildItem $env:SystemDrive\ -Directory -Filter 'yso-*' | ForEach-Object Name) -join ',') cp $([Console]::OutputEncoding.CodePage)"
+    Start-Sleep -Seconds 5
+}
 $code = Invoke-DiskPart ("create vdisk file=`"$disk`" maximum=64 type=expandable", 'exit' -join "`r`n")
 if ($code -ne 0 -or -not (Test-Path -LiteralPath $disk)) { $fail += "DiskPart could not use a path with an accent (code $code)" }
 else {
