@@ -3599,7 +3599,10 @@ function Invoke-VhdxCompact([string]$Path) {
 function Invoke-DiskPart([string]$Commands) {
     $script = Join-Path ([System.IO.Path]::GetTempPath()) ('yso-compact-{0}.txt' -f [guid]::NewGuid().ToString('N'))
     try {
-        [System.IO.File]::WriteAllText($script, $Commands, [System.Text.Encoding]::Unicode)
+        # DiskPart only reads the OEM code page of Windows: in any other, a folder with an accent is not found.
+        $oem = [int](Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage' -ErrorAction Stop).OEMCP
+        $encoding = $(if ($oem -eq 65001) { New-Object System.Text.UTF8Encoding $false } else { [System.Text.Encoding]::GetEncoding($oem) })
+        [System.IO.File]::WriteAllText($script, $Commands, $encoding)
         $p = Start-Process -FilePath 'diskpart.exe' -ArgumentList @('/s', "`"$script`"") -NoNewWindow -Wait -PassThru
         return [int]$p.ExitCode
     } finally { Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue }
